@@ -32,13 +32,51 @@ export function getBillTotals(bill: BillSnapshot) {
   return { subtotal, grandTotal, taxHtml, isMixed: false, totalIn, totalOut, netBalance };
 }
 
-function buildPaymentBadgesHtml(bill: BillSnapshot): { paymentsList: any[]; html: string } {
-  const paymentsList = Array.isArray(bill.payments) ? bill.payments.filter((p) => Number(p.amount) > 0) : [];
-  const hasDatedPayments = paymentsList.some((p) => Boolean(p.date));
-  const html = (paymentsList.length > 1 || hasDatedPayments)
-    ? paymentsList.map((p) => `<div class="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"><span class="font-bold text-slate-700 dark:text-slate-200 truncate">${escapeHtml(p.mode)}${p.date ? ` <span class="text-[10px] font-medium text-slate-400">• ${escapeHtml(formatBillDate(p.date))}</span>` : ''}</span><span class="font-extrabold text-slate-900 dark:text-white shrink-0">${formatINR(p.amount)}</span></div>`).join('')
-    : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200">${escapeHtml(bill.mode || 'Cash')}</span>`;
-  return { paymentsList, html };
+function buildPaymentsSectionHtml(
+  bill: BillSnapshot,
+  grandTotal: number,
+  theme: { borderCls: string; headBgCls: string; headTextCls: string },
+): string {
+  const rawPayments = Array.isArray(bill.payments)
+    ? bill.payments.filter((p) => Number(p.amount) > 0).map((p) => ({
+        date: String(p.date || bill.date || ''),
+        mode: String(p.mode || bill.mode || 'Cash'),
+        amount: Number(p.amount || 0),
+      }))
+    : [];
+  const paymentsList = rawPayments.length > 0
+    ? rawPayments
+    : [{
+        date: String(bill.date || ''),
+        mode: String(bill.mode || 'Cash'),
+        amount: grandTotal,
+      }];
+  const totalPaid = paymentsList.reduce((s, p) => s + p.amount, 0);
+  const rowsHtml = paymentsList.map((p, idx) => `
+    <tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800">
+      <td class="py-1.5 pl-3 pr-2 text-slate-600 dark:text-slate-300 whitespace-nowrap font-medium">${p.date ? escapeHtml(formatBillDate(p.date)) : '—'}</td>
+      <td class="py-1.5 px-2 font-bold text-slate-800 dark:text-slate-100">${escapeHtml(p.mode)}</td>
+      <td class="py-1.5 pl-2 pr-3 text-right font-extrabold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(p.amount)}</td>
+    </tr>`).join('');
+  return `
+    <div class="rounded-xl border ${theme.borderCls} overflow-hidden">
+      <div class="px-3 py-1.5 ${theme.headBgCls} flex items-center justify-between gap-2">
+        <p class="text-[10px] font-extrabold uppercase tracking-wider ${theme.headTextCls}">Payments (${paymentsList.length})</p>
+        ${paymentsList.length > 1 ? `<p class="text-[10px] font-extrabold ${theme.headTextCls}">Total: ${formatINR(totalPaid)}</p>` : ''}
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-[11px]">
+          <thead class="bg-slate-50/80 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800">
+            <tr class="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+              <th class="py-1 pl-3 pr-2 text-left">Date</th>
+              <th class="py-1 px-2 text-left">Mode</th>
+              <th class="py-1 pl-2 pr-3 text-right">Amount</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>`;
 }
 
 function buildAmountWords(grandTotal: number): string {
@@ -158,7 +196,11 @@ function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): s
   const invNo = getInvoiceNumber(bill);
   const hasDateRange = multi && bill.dateFrom && bill.dateTo && bill.dateFrom !== bill.dateTo;
   const formattedDate = multi ? formatBillDateRange(bill) : formatBillDate(bill.date);
-  const { paymentsList, html: paymentBadgesHtml } = buildPaymentBadgesHtml(bill);
+  const paymentsSectionHtml = buildPaymentsSectionHtml(bill, grandTotal, {
+    borderCls: 'border-rose-200/80 dark:border-rose-900/50',
+    headBgCls: 'bg-rose-50/80 dark:bg-rose-950/30',
+    headTextCls: 'text-rose-700 dark:text-rose-300',
+  });
   const wordsText = buildAmountWords(grandTotal);
   const discAmt = Number(bill.discount?.amount || 0);
   const rawSubtotal = bill.subtotal !== undefined && Number(bill.subtotal) > 0 ? Number(bill.subtotal) : (subtotal + discAmt);
@@ -212,16 +254,12 @@ function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): s
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 px-3.5 py-2.5 rounded-xl border border-dashed border-rose-200 dark:border-rose-900/60 bg-white dark:bg-slate-900 items-center">
-          <div>
-            <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">${hasDateRange ? 'Purchase Period' : 'Purchase Date'}</p>
-            <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
-          </div>
-          <div class="sm:text-right space-y-1">
-            <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Payment Mode${paymentsList.length > 1 ? 's' : ''}</p>
-            <div class="${paymentsList.length > 1 ? 'space-y-1' : 'flex sm:justify-end'}">${paymentBadgesHtml}</div>
-          </div>
+        <div class="px-3.5 py-2.5 rounded-xl border border-dashed border-rose-200 dark:border-rose-900/60 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${hasDateRange ? 'Purchase Period' : 'Purchase Date'}</p>
+          <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
         </div>
+
+        ${paymentsSectionHtml}
 
         <div class="rounded-xl border border-rose-200/80 dark:border-rose-900/50 overflow-hidden">
           <div class="overflow-x-auto">${tableHtml}</div>
@@ -293,7 +331,11 @@ function renderOutputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): 
   const invNo = getInvoiceNumber(bill);
   const hasDateRange = multi && bill.dateFrom && bill.dateTo && bill.dateFrom !== bill.dateTo;
   const formattedDate = multi ? formatBillDateRange(bill) : formatBillDate(bill.date);
-  const { paymentsList, html: paymentBadgesHtml } = buildPaymentBadgesHtml(bill);
+  const paymentsSectionHtml = buildPaymentsSectionHtml(bill, grandTotal, {
+    borderCls: 'border-emerald-200/80 dark:border-emerald-900/50',
+    headBgCls: 'bg-emerald-50/80 dark:bg-emerald-950/30',
+    headTextCls: 'text-emerald-700 dark:text-emerald-300',
+  });
   const wordsText = buildAmountWords(grandTotal);
   const discAmt = Number(bill.discount?.amount || 0);
   const rawSubtotal = bill.subtotal !== undefined && Number(bill.subtotal) > 0 ? Number(bill.subtotal) : (subtotal + discAmt);
@@ -340,23 +382,19 @@ function renderOutputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): 
       </div>
 
       <div class="p-4 sm:p-5 space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 items-center">
           <div class="min-w-0 space-y-0.5">
             <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Billed To (Customer)</p>
             <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.party)}</p>
             ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(bill.partyEmail)}</p>` : ''}
           </div>
-          <div class="sm:text-right space-y-1.5">
-            <div>
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${hasDateRange ? 'Invoice Period' : 'Invoice Date'}</p>
-              <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
-            </div>
-            <div class="space-y-1">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payment Mode${paymentsList.length > 1 ? 's' : ''}</p>
-              <div class="${paymentsList.length > 1 ? 'space-y-1' : 'flex sm:justify-end'}">${paymentBadgesHtml}</div>
-            </div>
+          <div class="sm:text-right">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${hasDateRange ? 'Invoice Period' : 'Invoice Date'}</p>
+            <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
           </div>
         </div>
+
+        ${paymentsSectionHtml}
 
         <div class="rounded-xl border border-emerald-200/80 dark:border-emerald-900/50 overflow-hidden">
           <div class="overflow-x-auto">${tableHtml}</div>
@@ -423,7 +461,11 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
   const { grandTotal, totalIn, totalOut, netBalance } = getBillTotals(bill);
   const invNo = getInvoiceNumber(bill);
   const formattedDate = formatBillDateRange(bill);
-  const { paymentsList, html: paymentBadgesHtml } = buildPaymentBadgesHtml(bill);
+  const paymentsSectionHtml = buildPaymentsSectionHtml(bill, grandTotal, {
+    borderCls: 'border-slate-200 dark:border-slate-700',
+    headBgCls: 'bg-slate-100/80 dark:bg-slate-800/80',
+    headTextCls: 'text-slate-600 dark:text-slate-300',
+  });
   const wordsText = buildAmountWords(grandTotal);
   const netLabel = netBalance > 0.004 ? 'Net Purchase' : (netBalance < -0.004 ? 'Net Sell' : 'Net Settled');
   const txLines = bill.transactions || [];
@@ -475,23 +517,19 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
       </div>
 
       <div class="p-4 sm:p-5 space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 items-center">
           <div class="min-w-0 space-y-0.5">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Party</p>
             <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.party)}</p>
             ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(bill.partyEmail)}</p>` : ''}
           </div>
-          <div class="sm:text-right space-y-1.5">
-            <div>
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Period</p>
-              <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
-            </div>
-            <div class="space-y-1">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payment Mode${paymentsList.length > 1 ? 's' : ''}</p>
-              <div class="${paymentsList.length > 1 ? 'space-y-1' : 'flex sm:justify-end'}">${paymentBadgesHtml}</div>
-            </div>
+          <div class="sm:text-right">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Period</p>
+            <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
           </div>
         </div>
+
+        ${paymentsSectionHtml}
 
         <div class="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           <div class="overflow-x-auto">

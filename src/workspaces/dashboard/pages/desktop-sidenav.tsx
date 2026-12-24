@@ -4,7 +4,7 @@ export default function DesktopSidenav() {
       <div className="p-4 space-y-4 overflow-y-auto min-h-0 flex-1">
         <div className="space-y-3">
           <div className="flex items-center justify-center py-1 dark:rounded-xl dark:bg-white/95 dark:px-3 dark:py-1.5">
-            <img src="/logo-banner.webp" alt="Denapawna" className="max-h-10 max-w-full object-contain" />
+            <img src="/logo-banner.webp" alt="Denapawna" width={1200} height={293} className="h-auto w-auto max-h-10 max-w-full object-contain" />
           </div>
 
           <button type="button" data-view="business" data-onclick="switchView('business')" className="w-full text-left p-3 rounded-2xl bg-emerald-50/70 hover:bg-emerald-100/70 dark:bg-emerald-900/20 dark:hover:bg-emerald-900/30 border border-emerald-100 dark:border-emerald-900/40 flex items-center gap-2.5 transition cursor-pointer">

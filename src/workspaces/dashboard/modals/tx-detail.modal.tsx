@@ -21,9 +21,12 @@ export default function TxDetailModal() {
                 <span className="text-xs text-slate-500 font-semibold">Amount</span>
                 <span id="txd-amount" className="text-lg font-extrabold">₹0</span>
               </div>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50"><span className="text-slate-400 block">Date</span><span id="txd-date" className="font-bold">-</span></div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50"><span className="text-slate-400 block">Mode</span><span id="txd-mode" className="font-bold">-</span></div>
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 overflow-hidden text-xs">
+                <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-slate-200/70 dark:border-slate-700/70">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payments</span>
+                  <span id="txd-mode" className="text-[10px] font-bold text-slate-500">-</span>
+                </div>
+                <div id="txd-payments-list" className="overflow-x-auto"></div>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-xs">
                 <span className="text-slate-400 block">Particulars</span>

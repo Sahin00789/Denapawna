@@ -6,6 +6,16 @@ export default function BuyersPage() {
       id="view-buyers"
       title="Buyers"
       subtitle="Output (sale) ledger, dues & stats"
+      actions={
+        <button
+          type="button"
+          data-onclick="openAddPartyModal('buyers')"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0"
+        >
+          <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+          <span>Add Buyer</span>
+        </button>
+      }
     >
       {/* SUMMARY STATS */}
       <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">

@@ -633,9 +633,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             </div>
             <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
-          <div class="text-right shrink-0">
-            <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
-            ${showAllMeta ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
+          <div class="flex items-center gap-2 shrink-0">
+            <div class="text-right">
+              <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
+              ${showAllMeta ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
+            </div>
+            <button type="button" onclick="event.stopPropagation(); openBillForTx(${jsArg(t.id)})" title="View Bill" aria-label="View bill for this entry" class="w-8 h-8 rounded-xl ${isPlus ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'} flex items-center justify-center shrink-0 transition cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+            </button>
           </div>
         </div>`;
     }).join('');
@@ -1520,8 +1525,34 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       badgeEl.className = `text-[11px] font-semibold ${getTxLedgerSign(t) > 0 ? 'text-emerald-600' : 'text-rose-600'}`;
     }
     document.getElementById('txd-amount').textContent = formatINR(t.amount);
-    document.getElementById('txd-date').textContent = t.date;
+    const txdDate = document.getElementById('txd-date');
+    if (txdDate) txdDate.textContent = t.date;
     document.getElementById('txd-mode').textContent = formatTxModes(t);
+    const paymentsEl = document.getElementById('txd-payments-list');
+    if (paymentsEl) {
+      const rawPays = Array.isArray(t.payments)
+        ? t.payments.filter((p: any) => Number(p?.amount) > 0).map((p: any) => ({
+            date: String(p?.date || t.date || ''),
+            mode: String(p?.mode || t.mode || 'Cash'),
+            amount: Number(p?.amount || 0),
+          }))
+        : [];
+      const pays = rawPays.length > 0
+        ? rawPays
+        : [{ date: String(t.date || ''), mode: String(t.mode || 'Cash'), amount: Number(t.amount || 0) }];
+      paymentsEl.innerHTML = `<table class="w-full text-[11px]">
+        <thead><tr class="text-[9px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200/60 dark:border-slate-700/60">
+          <th class="py-1 pl-2.5 pr-2 text-left">Date</th>
+          <th class="py-1 px-2 text-left">Mode</th>
+          <th class="py-1 pl-2 pr-2.5 text-right">Amount</th>
+        </tr></thead>
+        <tbody>${pays.map((p: any) => `<tr class="border-t border-slate-100 dark:border-slate-800">
+          <td class="py-1.5 pl-2.5 pr-2 whitespace-nowrap text-slate-600 dark:text-slate-300 font-medium">${p.date ? escapeHtml(formatBillDate(p.date)) : '—'}</td>
+          <td class="py-1.5 px-2 font-bold text-slate-800 dark:text-slate-100">${escapeHtml(p.mode)}</td>
+          <td class="py-1.5 pl-2 pr-2.5 text-right font-extrabold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(p.amount)}</td>
+        </tr>`).join('')}</tbody>
+      </table>`;
+    }
     const settlementInfo = t.isDueSettlement && Array.isArray(t.allocations)
       ? `Cleared ${t.allocations.length} ${t.allocations.length === 1 ? 'due' : 'dues'}`
       : '';
@@ -1538,7 +1569,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const isIn = bill.type === 'in';
     const titleEl = document.getElementById('bill-modal-title');
     const badgeEl = document.getElementById('bill-modal-type-badge');
-    const verifyBtn = document.getElementById('bill-modal-verify-btn');
     const printBtn = document.getElementById('bill-modal-print-btn');
     if (titleEl) {
       titleEl.textContent = isMixed
@@ -1555,15 +1585,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           : isIn
             ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
             : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-      }`;
-    }
-    if (verifyBtn) {
-      verifyBtn.className = `flex-1 min-w-[110px] py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-        isMixed
-          ? 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-          : isIn
-            ? 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300'
-            : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
       }`;
     }
     if (printBtn) {
@@ -1586,10 +1607,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     billQrCleanup?.();
     billQrCleanup = mountBillQr(document.getElementById('bill-qr'), fullUrl, 112);
   }
-  function openBillFromDetail() {
-    const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
+  function openBillForTx(id: string) {
+    const t = state.transactions.find(x => x.id === id); if (!t) return;
     if (ensureBillRecord(t, state)) saveState();
     showBillInModal(t.bill, t.billSig);
+  }
+  function openBillFromDetail() {
+    openBillForTx(currentDetailTxId);
   }
   function openSavedBill(billId: string) {
     const saved = (Array.isArray(state.bills) ? state.bills : []).find((b: any) => b?.billId === billId || b?.id === billId);
@@ -3229,6 +3253,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const fallbackName = info.key.includes('@') ? nameFromEmail(info.key) : info.key;
       const displayName = latestName && !latestName.includes('@') ? latestName : fallbackName;
       const name = info.manualName || registeredMap.get(info.key)?.name || displayName || 'Unknown';
+      const net = allTx.reduce((s: number, t: any) => s + getTxLedgerSign(t) * Number(t.amount || 0), 0);
       return {
         key: info.key,
         name: name || 'Unknown',
@@ -3242,7 +3267,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         totalIn,
         totalOut,
         totalKind: sum(kindTx),
-        net: totalIn - totalOut,
+        net,
         lastDate: String(dated[0]?.date || ''),
         txs: allTx,
       };
@@ -3541,9 +3566,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                 </div>
                 <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
               </div>
-              <div class="text-right shrink-0">
-                <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
-                <p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>
+              <div class="flex items-center gap-2 shrink-0">
+                <div class="text-right">
+                  <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
+                  <p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>
+                </div>
+                <button type="button" onclick="event.stopPropagation(); openBillForTx(${jsArg(t.id)})" title="View Bill" aria-label="View bill for this entry" class="w-8 h-8 rounded-xl ${isPlus ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'} flex items-center justify-center shrink-0 transition cursor-pointer">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                </button>
               </div>
             </div>`;
         }).join('')
@@ -3596,60 +3626,63 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       : '';
 
     return `
-      <div class="space-y-2.5">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <button type="button" onclick="closePartyLedger('${kind}')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
-            Back to ${meta.title}
-          </button>
-          ${party.txs.length ? `<button type="button" onclick="openMultiBillModal(${jsArg(party.key)}, '', ${jsArg(party.name)}, ${jsArg(party.email || '')})" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-            Create Bill
-          </button>` : ''}
-        </div>
-
-        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
-          <div class="flex items-center gap-3">
-            <span class="w-11 h-11 rounded-2xl ${avatarCls} flex items-center justify-center text-base font-extrabold shrink-0">${escapeHtml(party.name.trim().charAt(0).toUpperCase())}</span>
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-base font-extrabold truncate">${escapeHtml(party.name)}</h3>
-                <span class="px-2 py-0.5 rounded-full text-[9px] font-bold ${avatarCls} shrink-0">${meta.singular}</span>
-              </div>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(party.email || 'No Gmail on record')}${party.lastDate ? ` • Last: ${escapeHtml(party.lastDate)}` : ''}${party.notes ? ` • ${escapeHtml(party.notes)}` : ''}</p>
-            </div>
+      <div class="space-y-3">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entries</p>
+            <p class="text-sm font-extrabold mt-0.5">${party.entries} <span class="text-[10px] font-semibold text-slate-400">(${party.inCount} in / ${party.outCount} out)</span></p>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entries</p>
-              <p class="text-sm font-extrabold mt-0.5">${party.entries} <span class="text-[10px] font-semibold text-slate-400">(${party.inCount} in / ${party.outCount} out)</span></p>
-            </div>
-            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Purchased (In)</p>
-              <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalIn)}</p>
-            </div>
-            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Sold (Out)</p>
-              <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalOut)}</p>
-            </div>
-            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Net Balance</p>
-              <p class="text-sm font-extrabold mt-0.5 ${party.net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatINR(party.net)}</p>
-            </div>
+          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchased (In)</p>
+            <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalIn)}</p>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Sold (Out)</p>
+            <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalOut)}</p>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Net</p>
+            <p class="text-sm font-extrabold mt-0.5 ${party.net < 0 ? 'text-rose-600 dark:text-rose-400' : party.net > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}">${party.net > 0 ? '+' : ''}${formatINR(party.net)}</p>
           </div>
         </div>
 
         ${dueBannerHtml}
 
-        ${savedBillsHtml}
-
         <div class="flex items-center justify-between px-1">
-          <p class="text-xs font-extrabold uppercase tracking-wider text-slate-400">User Ledger</p>
-          <span class="text-[10px] font-bold text-slate-400">${withBal.length} entries</span>
+          <p class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Ledger Entries</p>
+          <span class="text-[10px] font-bold text-slate-400">${withBal.length} ${withBal.length === 1 ? 'entry' : 'entries'}</span>
         </div>
 
-        ${rowsHtml}
+        <div class="space-y-2">${rowsHtml}</div>
       </div>`;
+  }
+
+  let activePartyModalState: { kind: PartyKind; key: string } | null = null;
+  function syncPartyModalContent() {
+    if (!activePartyModalState) return;
+    const { kind, key } = activePartyModalState;
+    const meta = PARTY_META[kind];
+    const party = getPartiesByKind(kind).find(p => p.key === key);
+    if (!party) {
+      closePartyLedger();
+      return;
+    }
+    const header = document.getElementById('party-modal-header');
+    const avatar = document.getElementById('party-modal-avatar');
+    const title = document.getElementById('party-modal-title');
+    const badge = document.getElementById('party-modal-badge');
+    const sub = document.getElementById('party-modal-subtitle');
+    const body = document.getElementById('party-modal-body');
+    const txBtn = document.getElementById('party-modal-tx-btn');
+    const txLabel = document.getElementById('party-modal-tx-label');
+    if (header) header.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between gap-3 shrink-0`;
+    if (avatar) avatar.textContent = (party.name.trim().charAt(0) || '?').toUpperCase();
+    if (title) title.textContent = party.name;
+    if (badge) badge.textContent = meta.singular;
+    if (sub) sub.textContent = [party.email || 'No Gmail on record', party.lastDate ? `Last: ${party.lastDate}` : '', party.notes].filter(Boolean).join(' • ');
+    if (txBtn) txBtn.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm inline-flex items-center justify-center gap-1.5 transition cursor-pointer`;
+    if (txLabel) txLabel.textContent = kind === 'suppliers' ? 'Add Purchase' : 'Add Sell';
+    if (body) body.innerHTML = renderPartyLedgerHtml(kind, party);
   }
 
   function renderParties(kind: PartyKind) {
@@ -3680,69 +3713,190 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     setText(`${kind}-kpi-entries`, String(parties.reduce((s, p) => s + p.kindEntries, 0)));
     setText(`${kind}-kpi-total`, formatINR(parties.reduce((s, p) => s + p.totalKind, 0)));
 
+    // Keep open party modal synced when transactions/dues change
+    if (activePartyModalState && activePartyModalState.kind === kind) {
+      syncPartyModalContent();
+    }
+
     const container = document.getElementById(`${kind}-list`);
     if (!container) return;
     const searchEl = document.getElementById(`${kind}-search`) as HTMLInputElement | null;
     const q = ((searchEl && searchEl.value) || '').toLowerCase().trim();
 
-    const selectedKey = activePartyKey[kind];
-    if (selectedKey) {
-      const party = parties.find(p => p.key === selectedKey);
-      if (party) {
-        container.innerHTML = renderPartyLedgerHtml(kind, party);
-        return;
-      }
-      activePartyKey[kind] = null;
-    }
-
     const list = parties.filter(p => !q || `${p.name} ${p.email} ${p.notes}`.toLowerCase().includes(q));
     if (!list.length) {
       const hint = q
         ? `No matching ${meta.title.toLowerCase()} found.`
-        : `No ${meta.singular.toLowerCase()}s yet. Tap + ${meta.singular} to add one, or ${meta.title} appear here from ${meta.type === 'in' ? 'Input (Purchase)' : 'Output (Sale)'} entries.`;
+        : `No ${meta.singular.toLowerCase()}s yet. Tap + Add ${meta.singular} to add one, or ${meta.title} appear here automatically from ${meta.type === 'in' ? 'Input (Purchase)' : 'Output (Sell)'} entries.`;
       container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${escapeHtml(hint)}</div>`;
       return;
     }
-    const avatarCls = kind === 'buyers'
-      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
-      : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300';
-    const amountCls = kind === 'buyers'
+    const isBuyers = kind === 'buyers';
+    const avatarCls = isBuyers
+      ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white'
+      : 'bg-gradient-to-br from-rose-500 to-pink-600 text-white';
+    const amountCls = isBuyers
       ? 'text-emerald-600 dark:text-emerald-400'
       : 'text-rose-600 dark:text-rose-400';
+    const accentBorder = isBuyers
+      ? 'hover:border-emerald-300 dark:hover:border-emerald-700'
+      : 'hover:border-rose-300 dark:hover:border-rose-700';
+    const actionPrimaryCls = isBuyers
+      ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300'
+      : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300';
+    const txActionLabel = isBuyers ? 'Add Sell' : 'Add Purchase';
+
     container.innerHTML = list.map(p => {
-      const sub = [p.email || p.lastDate || '', p.email && p.lastDate ? p.lastDate : '', p.notes].filter(Boolean).join(' • ') || '—';
-      const hoverBorderCls = kind === 'buyers'
-        ? 'hover:border-emerald-300 dark:hover:border-emerald-700'
-        : 'hover:border-rose-300 dark:hover:border-rose-700';
       const pendingDue = getPendingDues(kind, p.key).reduce((s, e) => s + e.remaining, 0);
+      const statusBadge = pendingDue > 0.004
+        ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 shrink-0">Due</span>`
+        : p.kindEntries > 0
+          ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 shrink-0">Settled</span>`
+          : `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 shrink-0">New</span>`;
+      const metaSub = p.email || 'No Gmail on record';
+      const rightStatLabel = pendingDue > 0.004 ? 'Pending Due' : 'Net';
+      const rightStatValue = pendingDue > 0.004
+        ? formatINR(pendingDue)
+        : `${p.net > 0 ? '+' : ''}${formatINR(p.net)}`;
+      const rightStatCls = pendingDue > 0.004
+        ? 'text-amber-600 dark:text-amber-400'
+        : p.net < 0
+          ? 'text-rose-600 dark:text-rose-400'
+          : p.net > 0
+            ? 'text-emerald-600 dark:text-emerald-400'
+            : 'text-slate-600 dark:text-slate-300';
+
       return `
-      <div onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 ${hoverBorderCls} shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <span class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml(p.name.trim().charAt(0).toUpperCase())}</span>
-          <div class="min-w-0">
-            <p class="text-sm font-bold truncate">${escapeHtml(p.name)}</p>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(sub)}</p>
+      <div onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 ${accentBorder} shadow-sm hover:shadow-md cursor-pointer transition space-y-3">
+        <div class="flex items-start gap-3">
+          <span class="w-11 h-11 rounded-2xl ${avatarCls} flex items-center justify-center text-sm font-extrabold shadow-sm shrink-0">${escapeHtml(p.name.trim().charAt(0).toUpperCase())}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 min-w-0">
+              <p class="text-sm sm:text-[15px] font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(p.name)}</p>
+              ${statusBadge}
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">${escapeHtml(metaSub)}${p.lastDate ? ` • ${escapeHtml(p.lastDate)}` : ''}</p>
+            ${p.notes ? `<p class="text-[10px] text-slate-400 dark:text-slate-500 truncate mt-0.5">${escapeHtml(p.notes)}</p>` : ''}
+          </div>
+          <svg class="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0 mt-1" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Entries</p>
+            <p class="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 mt-0.5 truncate">${p.kindEntries}</p>
+          </div>
+          <div class="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">${meta.totalLabel}</p>
+            <p class="text-xs sm:text-sm font-extrabold ${amountCls} mt-0.5 truncate">${formatINR(p.totalKind)}</p>
+          </div>
+          <div class="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">${rightStatLabel}</p>
+            <p class="text-xs sm:text-sm font-extrabold ${rightStatCls} mt-0.5 truncate">${rightStatValue}</p>
           </div>
         </div>
-        <div class="text-right shrink-0">
-          <p class="whitespace-nowrap text-sm font-extrabold ${amountCls}">${formatINR(p.totalKind)}</p>
-          <p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">${p.kindEntries} ${p.kindEntries === 1 ? 'entry' : 'entries'} • Net ${formatINR(p.net)}</p>
-          ${pendingDue > 0.004 ? `<p class="text-[10px] font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap mt-0.5">Due ${formatINR(pendingDue)}</p>` : ''}
+
+        <div class="flex items-center gap-2 pt-0.5" onclick="event.stopPropagation()">
+          <button type="button" onclick="openTxFromParty('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl ${actionPrimaryCls} text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
+            ${txActionLabel}
+          </button>
+          <button type="button" onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
+            View Ledger
+          </button>
         </div>
       </div>`;
     }).join('');
   }
   function openPartyLedger(kind: PartyKind, key: string) {
     activePartyKey[kind] = String(key || '');
-    renderParties(kind);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    activePartyModalState = { kind, key: String(key || '') };
+    syncPartyModalContent();
+    openModal('party-modal');
   }
-  function closePartyLedger(kind: PartyKind) {
-    activePartyKey[kind] = null;
+  function closePartyLedger(kind?: PartyKind) {
+    if (kind) activePartyKey[kind] = null;
+    else { activePartyKey.buyers = null; activePartyKey.suppliers = null; }
+    activePartyModalState = null;
+    closeModal('party-modal');
+  }
+  function openTxFromParty(kind: PartyKind, key: string) {
+    const party = getPartiesByKind(kind).find(p => p.key === key);
+    if (!party) return;
+    openActiveLedgerModal(kind === 'suppliers' ? 'in' : 'out');
+    const isReg = Boolean(party.email && getRegisteredUserMap().has(normalizePartyText(party.email)));
+    selectUserSuggestion('tx', party.name, party.email || party.name, isReg);
+  }
+  function openTxFromPartyModal() {
+    if (!activePartyModalState) return;
+    const { kind, key } = activePartyModalState;
+    openTxFromParty(kind, key);
+  }
+  function openMultiBillFromPartyModal() {
+    if (!activePartyModalState) return;
+    const { kind, key } = activePartyModalState;
+    const party = getPartiesByKind(kind).find(p => p.key === key);
+    if (!party) return;
+    openMultiBillModal(party.key, '', party.name, party.email || '');
+  }
+  function openAddPartyModal(kind: PartyKind) {
+    const meta = PARTY_META[kind];
+    const kindInput = document.getElementById('add-party-kind') as HTMLInputElement | null;
+    const header = document.getElementById('add-party-header');
+    const title = document.getElementById('add-party-title');
+    const sub = document.getElementById('add-party-subtitle');
+    const submit = document.getElementById('add-party-submit');
+    const nameEl = document.getElementById('add-party-name') as HTMLInputElement | null;
+    const emailEl = document.getElementById('add-party-email') as HTMLInputElement | null;
+    const notesEl = document.getElementById('add-party-notes') as HTMLInputElement | null;
+    if (kindInput) kindInput.value = kind;
+    if (header) header.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between gap-2`;
+    if (title) title.textContent = `Add ${meta.singular}`;
+    if (sub) sub.textContent = kind === 'suppliers' ? 'Save supplier for faster purchase entries' : 'Save buyer for faster sell entries';
+    if (submit) {
+      submit.textContent = `Save ${meta.singular}`;
+      submit.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm transition cursor-pointer`;
+    }
+    if (nameEl) nameEl.value = '';
+    if (emailEl) emailEl.value = '';
+    if (notesEl) notesEl.value = '';
+    openModal('add-party-modal');
+    setTimeout(() => nameEl?.focus(), 40);
+  }
+  function submitAddParty(e: Event) {
+    e.preventDefault();
+    const kind: PartyKind = (document.getElementById('add-party-kind') as HTMLInputElement | null)?.value === 'buyers' ? 'buyers' : 'suppliers';
+    const name = String((document.getElementById('add-party-name') as HTMLInputElement | null)?.value || '').trim();
+    const email = normalizePartyText((document.getElementById('add-party-email') as HTMLInputElement | null)?.value || '');
+    const notes = String((document.getElementById('add-party-notes') as HTMLInputElement | null)?.value || '').trim();
+    if (!name) { showToast('Enter a name', 'error'); return; }
+    if (!Array.isArray(state.parties)) state.parties = [];
+    const targetKey = email || normalizePartyText(name);
+    const existing = state.parties.find((p: any) =>
+      p?.kind === kind && ((email && normalizePartyText(p?.email) === email) || (!email && normalizePartyText(p?.name) === targetKey))
+    );
+    if (existing) {
+      existing.name = name;
+      if (email) existing.email = email;
+      if (notes) existing.notes = notes;
+      showToast(`${PARTY_META[kind].singular} updated`);
+    } else {
+      state.parties.unshift({
+        id: uid(),
+        kind,
+        name,
+        email,
+        notes,
+        createdAt: new Date().toISOString(),
+      });
+      showToast(`${PARTY_META[kind].singular} added`);
+    }
+    saveState();
+    closeModal('add-party-modal');
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

@@ -232,7 +232,9 @@ export default function PwaManager() {
           <img
             src="/icons/icon-192.png"
             alt="Denapawna"
-            className="w-10 h-10 rounded-xl shrink-0 border border-slate-100"
+            width={40}
+            height={40}
+            className="w-10 h-10 rounded-xl shrink-0 object-contain"
           />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-extrabold text-slate-900 leading-tight truncate">Install Denapawna</p>
