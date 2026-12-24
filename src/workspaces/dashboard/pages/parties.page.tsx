@@ -13,15 +13,25 @@ function PartyView({
   totalLabel: string;
   accentClass: string;
 }) {
+  const isSupplier = kind === 'suppliers';
+
   return (
     <SecondaryPageLayout
       id={`view-${kind}`}
       title={title}
-      subtitle="Read-only • user-wise ledger & stats"
+      subtitle="User-wise ledger, dues & stats"
       actions={
-        <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800 shrink-0">
-          Read Only
-        </span>
+        <button
+          type="button"
+          data-onclick={isSupplier ? 'openAddSupplierModal()' : 'openAddBuyerModal()'}
+          className={`px-3 py-1.5 rounded-xl text-white text-xs font-bold flex items-center gap-1 shadow-sm shrink-0 transition ${
+            isSupplier
+              ? 'bg-rose-600 hover:bg-rose-700'
+              : 'bg-emerald-600 hover:bg-emerald-700'
+          }`}
+        >
+          <span>{isSupplier ? '+ Supplier' : '+ Buyer'}</span>
+        </button>
       }
     >
       {/* SUMMARY STATS */}
