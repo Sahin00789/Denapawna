@@ -388,13 +388,19 @@ export function addProductBatch(
     createdAt: new Date().toISOString(),
   };
   p.batches.unshift(batch);
+  const prevPurchaseRate = round2(Number(p.purchaseRate || 0));
+  const prevSellingRate = round2(Number(p.sellingRate || 0));
   if (purchaseRate > 0) p.purchaseRate = purchaseRate;
   if (input.mrp && input.mrp > 0) p.mrp = round2(input.mrp);
-  if (input.sellingRate !== undefined && input.sellingRate > 0 && input.sellingRate !== p.sellingRate) {
+  const sellingChanged = input.sellingRate !== undefined && input.sellingRate > 0 && sellingRate !== prevSellingRate;
+  const purchaseChanged = purchaseRate > 0 && purchaseRate !== prevPurchaseRate;
+  if (sellingChanged) {
     p.sellingRate = sellingRate;
     p.price = sellingRate;
+  }
+  if (sellingChanged || purchaseChanged) {
     p.rateHistory = Array.isArray(p.rateHistory) ? p.rateHistory : [];
-    p.rateHistory.unshift({ price: sellingRate, purchaseRate, date: purchaseDate });
+    p.rateHistory.unshift({ price: p.sellingRate, purchaseRate: p.purchaseRate, date: purchaseDate });
   }
   p.stockHistory = Array.isArray(p.stockHistory) ? p.stockHistory : [];
   p.stockHistory.unshift({

@@ -48,6 +48,7 @@ export default function ApprovalsModal() {
     upsertApproval(updated);
     try {
       await updateApprovalStatusInCloud(id, nextStatus);
+      window.dispatchEvent(new CustomEvent('denapawna:approval-updated', { detail: { item: updated } }));
       toast.success(nextStatus === 'approved' ? 'Request approved' : 'Request rejected');
     } catch (err: any) {
       upsertApproval(current);

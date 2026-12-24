@@ -1208,6 +1208,16 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const btnOut = document.getElementById('tx-type-btn-out');
     if (btnIn) btnIn.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${isIn ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
     if (btnOut) btnOut.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${!isIn ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
+    if (txItems.length > 0) {
+      txItems.forEach((it) => {
+        const prod: ProductRecord | undefined = it.itemId ? state.products.find((x: ProductRecord) => x.id === it.itemId) : undefined;
+        const pRate = Number(it.purchaseRate ?? prod?.purchaseRate ?? prod?.avgPurchaseRate ?? it.price) || 0;
+        const sRate = Number(it.sellingRate ?? prod?.sellingRate ?? prod?.price ?? it.price) || 0;
+        it.price = isIn ? (pRate || sRate) : (sRate || pRate);
+      });
+      renderTxItems();
+      syncTxAmount();
+    }
   }
   function openActiveLedgerModal(forceType?: 'in' | 'out') {
     const modalType: 'in' | 'out' = forceType || (ledgerTab === 'out' ? 'out' : 'in');
@@ -1866,7 +1876,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(formatPackSummary(p))}</span>
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcBadge)}</span>
                 </div>
-                <p class="text-[10px] text-slate-500 mt-0.5">${escapeHtml(p.sku)} • ${escapeHtml(p.category)} • Stock: ${p.qty} ${escapeHtml(p.unit)} • P: ${formatINR(p.avgPurchaseRate || p.purchaseRate)} / S: ${formatINR(p.sellingRate)}</p>
+                <p class="text-[10px] text-slate-500 mt-0.5">${escapeHtml(p.sku)} • ${escapeHtml(p.category)} • Stock: ${p.qty} ${escapeHtml(p.unit)} • P: ${formatINR(p.purchaseRate || p.avgPurchaseRate)} / S: ${formatINR(p.sellingRate)}</p>
               </div>
               <span class="text-xs font-extrabold ${isIn ? 'text-emerald-600' : 'text-indigo-600'} shrink-0">${formatINR(displayRate)}</span>
             </button>`;
@@ -1940,7 +1950,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <button type="button" onclick="openProductModal('${p.id}')" title="Edit product" aria-label="Edit product" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition cursor-pointer"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
           </div>
           <div class="grid grid-cols-3 gap-1.5">
-            <div class="p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"><p class="text-[9px] font-bold text-emerald-700 dark:text-emerald-400">Purchase</p><p class="text-xs font-extrabold truncate">${formatINR(p.avgPurchaseRate || p.purchaseRate)}</p></div>
+            <div class="p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"><p class="text-[9px] font-bold text-emerald-700 dark:text-emerald-400">Purchase</p><p class="text-xs font-extrabold truncate">${formatINR(p.purchaseRate || p.avgPurchaseRate)}</p></div>
             <div class="p-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30"><p class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">Selling</p><p class="text-xs font-extrabold truncate">${formatINR(p.sellingRate)}</p></div>
             <div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800/70"><p class="text-[9px] font-bold text-slate-500">Available</p><p class="text-xs font-extrabold truncate">${p.qty} <span class="text-[9px] font-semibold text-slate-500">${escapeHtml(p.unit)}</span></p></div>
           </div>
@@ -2252,8 +2262,53 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const oldName = (document.getElementById('cat-edit-name') as HTMLInputElement).value.trim();
     if (oldName) deleteCategory(oldName);
   }
-  function openRateModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentRateProdId = id; document.getElementById('rate-prod-name').textContent = p.name; document.getElementById('rate-new-input').value = p.price; const hist = p.rateHistory || []; document.getElementById('rate-history-list').innerHTML = hist.length ? hist.map((r, i) => `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between text-xs"><span class="font-bold">${formatINR(r.price)}</span><span class="text-slate-500">${escapeHtml(r.date)}${i === 0 ? ' • Current' : ''}</span></div>`).join('') : `<p class="text-xs text-slate-400">No rate history yet.</p>`; openModal('rate-modal'); }
-  function saveNewRate(e) { e.preventDefault(); const p: ProductRecord | undefined = state.products.find(x => x.id === currentRateProdId); if (!p) return; const newRate = Math.max(0, parseFloat((document.getElementById('rate-new-input') as HTMLInputElement).value) || 0); p.sellingRate = newRate; p.price = newRate; p.updatedAt = new Date().toISOString(); p.rateHistory = p.rateHistory || []; p.rateHistory.unshift({ price: newRate, purchaseRate: p.avgPurchaseRate || p.purchaseRate || 0, date: todayISO() }); saveState(); renderStock(); openRateModal(p.id); showToast('Selling rate updated'); }
+  function openRateModal(id) {
+    const p: ProductRecord | undefined = state.products.find(x => x.id === id);
+    if (!p) return;
+    currentRateProdId = id;
+    document.getElementById('rate-prod-name')!.textContent = p.name;
+    const purInput = document.getElementById('rate-purchase-input') as HTMLInputElement | null;
+    if (purInput) purInput.value = String(p.purchaseRate || p.avgPurchaseRate || 0);
+    (document.getElementById('rate-new-input') as HTMLInputElement).value = String(p.sellingRate ?? p.price ?? 0);
+    const hist = (p.rateHistory || [])
+      .map((r, idx) => ({ r, idx }))
+      .sort((a, b) => {
+        const da = String(a.r.date || '');
+        const db = String(b.r.date || '');
+        if (da !== db) return db.localeCompare(da);
+        return a.idx - b.idx;
+      })
+      .map(({ r }) => r);
+    document.getElementById('rate-history-list')!.innerHTML = hist.length
+      ? hist.map((r, i) => `
+          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${r.purchaseRate !== undefined && Number(r.purchaseRate) >= 0 ? `<span class="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold">Buy ${formatINR(r.purchaseRate)}</span>` : ''}
+              <span class="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold">Sell ${formatINR(r.price)}</span>
+            </div>
+            <span class="text-[11px] text-slate-500 shrink-0">${escapeHtml(r.date)}${i === 0 ? ' • Current' : ''}</span>
+          </div>`).join('')
+      : `<p class="text-xs text-slate-400">No rate history yet.</p>`;
+    openModal('rate-modal');
+  }
+  function saveNewRate(e) {
+    e.preventDefault();
+    const p: ProductRecord | undefined = state.products.find(x => x.id === currentRateProdId);
+    if (!p) return;
+    const newPurchaseRate = Math.max(0, parseFloat((document.getElementById('rate-purchase-input') as HTMLInputElement).value) || 0);
+    const newSellingRate = Math.max(0, parseFloat((document.getElementById('rate-new-input') as HTMLInputElement).value) || 0);
+    p.purchaseRate = newPurchaseRate;
+    p.sellingRate = newSellingRate;
+    p.price = newSellingRate;
+    p.updatedAt = new Date().toISOString();
+    p.rateHistory = Array.isArray(p.rateHistory) ? p.rateHistory : [];
+    p.rateHistory.unshift({ price: newSellingRate, purchaseRate: newPurchaseRate, date: todayISO() });
+    recomputeProductAggregates(p);
+    saveState();
+    renderStock();
+    openRateModal(p.id);
+    showToast('Purchase & selling rates updated');
+  }
   function openStockLedgerModal(id) {
     const p: ProductRecord | undefined = state.products.find(x => x.id === id);
     if (!p) return;
@@ -3561,10 +3616,56 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   const onInput = (e: Event) => runHandler(e.target as Element, 'data-oninput', e);
   const onChange = (e: Event) => runHandler(e.target as Element, 'data-onchange', e);
   const onFocusOut = (e: Event) => runHandler(e.target as Element, 'data-onblur', e);
+  function applyApprovedPurchaseRates(item: any) {
+    if (!item || item.status !== 'approved') return;
+    const matchTx = (Array.isArray(state.transactions) ? state.transactions : []).find(
+      (t: any) => t?.type === 'in' && (
+        String(t.id) === String(item.id) ||
+        String(t.approvalId || '') === String(item.id) ||
+        (item.tx_id && String(t.id) === String(item.tx_id))
+      ),
+    );
+    if (!matchTx) return;
+    matchTx.approvalStatus = 'approved';
+    matchTx.approvedAt = new Date().toISOString();
+    let updatedCount = 0;
+    const items = Array.isArray(matchTx.items) ? matchTx.items : [];
+    items.forEach((it: any) => {
+      const nextBuy = Math.round((Number(it?.purchaseRate ?? it?.price) || 0) * 100) / 100;
+      if (nextBuy <= 0) return;
+      const p: ProductRecord | undefined = state.products.find(
+        (x: ProductRecord) => x.id === it.itemId || (it.itemName && x.name.toLowerCase() === String(it.itemName).toLowerCase()),
+      );
+      if (!p) return;
+      const prevBuy = Number(p.purchaseRate || 0);
+      p.purchaseRate = nextBuy;
+      if (it.batchId) {
+        const batch = (p.batches || []).find(b => b.id === it.batchId);
+        if (batch) batch.purchaseRate = nextBuy;
+      }
+      if (nextBuy !== prevBuy) {
+        p.rateHistory = Array.isArray(p.rateHistory) ? p.rateHistory : [];
+        p.rateHistory.unshift({ price: p.sellingRate, purchaseRate: nextBuy, date: matchTx.date || todayISO() });
+        updatedCount += 1;
+      }
+      p.updatedAt = new Date().toISOString();
+      recomputeProductAggregates(p);
+    });
+    saveState();
+    renderAll();
+    if (updatedCount > 0) {
+      showToast(`Purchase rate updated for ${updatedCount} ${updatedCount === 1 ? 'product' : 'products'}`);
+    }
+  }
+  const onApprovalUpdatedEvent = (e: Event) => {
+    const item = (e as CustomEvent)?.detail?.item;
+    if (item?.status === 'approved') applyApprovedPurchaseRates(item);
+  };
   const onBarcodeScannedEvent = (e: Event) => {
     const detail = (e as CustomEvent)?.detail || {};
     handleBarcodeScanned(String(detail.raw || ''), String(detail.target || 'product'));
   };
+  window.addEventListener('denapawna:approval-updated', onApprovalUpdatedEvent);
   window.addEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent);
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
@@ -3602,6 +3703,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             payload.item.status === 'pending' &&
             !store.approvals.some((a) => a.id === payload.item!.id);
           store.upsertApproval(payload.item);
+          if (payload.item.status === 'approved') {
+            applyApprovedPurchaseRates(payload.item);
+          }
           if (isNewPending) {
             showToast(`New approval request: ${payload.item.title}`, 'info');
           }
@@ -3627,6 +3731,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     updateSyncStatusUI(st.syncStatus);
     updateApprovalsBadge(st.approvals);
   });
-  return { getState: () => state, cleanup: () => { (window as any).__denapawnaInitialized = false; try { billQrCleanup?.(); } catch {} try { unsubStore(); } catch {} try { realtimeChannel?.unsubscribe?.(); } catch {} try { approvalsChannel?.unsubscribe?.(); } catch {} try { document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit); document.removeEventListener('input', onInput); document.removeEventListener('change', onChange); document.removeEventListener('focusout', onFocusOut); window.removeEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent); } catch {} } };
+  return { getState: () => state, cleanup: () => { (window as any).__denapawnaInitialized = false; try { billQrCleanup?.(); } catch {} try { unsubStore(); } catch {} try { realtimeChannel?.unsubscribe?.(); } catch {} try { approvalsChannel?.unsubscribe?.(); } catch {} try { document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit); document.removeEventListener('input', onInput); document.removeEventListener('change', onChange); document.removeEventListener('focusout', onFocusOut); window.removeEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent); window.removeEventListener('denapawna:approval-updated', onApprovalUpdatedEvent); } catch {} } };
 }
 
