@@ -31,7 +31,7 @@ export default function PublicWorkspace() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
-          <a href="/" className="flex items-center rounded-xl border border-slate-100 bg-slate-50 px-3 py-1.5">
+          <a href="/" className="flex items-center">
             <img src="/logo-banner.webp" alt="Denapawna" className="h-9 w-auto object-contain" />
           </a>
 

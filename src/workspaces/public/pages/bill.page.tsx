@@ -107,7 +107,7 @@ export default function BillPage({ billId }: { billId: string }) {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <a href="/" className="flex items-center rounded-xl border border-slate-100 bg-slate-50 px-3 py-1.5">
+          <a href="/" className="flex items-center">
             <img src="/logo-banner.webp" alt="Denapawna" className="h-9 w-auto object-contain" />
           </a>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 border border-emerald-200">
@@ -134,7 +134,10 @@ export default function BillPage({ billId }: { billId: string }) {
 
         {status === 'loading' && (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm">
-            <div className="mx-auto mb-3 h-7 w-7 rounded-full border-2 border-emerald-200 border-t-emerald-600 animate-spin" />
+            <div className="relative mx-auto mb-3 h-10 w-10 flex items-center justify-center">
+              <div className="absolute inset-0 rounded-xl border-2 border-emerald-200 border-t-emerald-600 animate-spin" />
+              <img src="/icons/icon-192.png" alt="" className="h-7 w-7 rounded-lg object-contain" />
+            </div>
             Checking bill authenticity...
           </div>
         )}

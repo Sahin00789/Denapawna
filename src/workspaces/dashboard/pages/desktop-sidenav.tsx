@@ -3,7 +3,7 @@ export default function DesktopSidenav() {
     <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-slate-200 lg:dark:border-slate-800 lg:bg-white lg:dark:bg-slate-900 lg:min-h-screen lg:sticky lg:top-0">
       <div className="p-4 space-y-4 overflow-y-auto min-h-0 flex-1">
         <div className="space-y-3">
-          <div className="h-14 px-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex items-center justify-center">
+          <div className="flex items-center justify-center py-1">
             <img src="/logo-banner.webp" alt="Denapawna" className="max-h-10 max-w-full object-contain" />
           </div>
 

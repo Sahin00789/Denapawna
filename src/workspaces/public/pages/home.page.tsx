@@ -16,7 +16,7 @@ export default function HomePage() {
       >
         <motion.div
           variants={fadeUp}
-          className="mx-auto w-full max-w-sm rounded-3xl border border-slate-200/80 bg-white px-6 py-4 shadow-sm"
+          className="mx-auto w-full max-w-sm"
         >
           <img src="/logo-banner.webp" alt="Denapawna" className="mx-auto h-auto w-full object-contain" />
         </motion.div>

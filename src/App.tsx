@@ -37,8 +37,11 @@ function resolveWorkspace(pathname: string) {
 
 function AppLoader({ label = 'Loading...' }: { label?: string }) {
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 text-slate-500">
-      <div className="w-8 h-8 rounded-full border-2 border-emerald-200 border-t-emerald-600 animate-spin" />
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-3 text-slate-500">
+      <div className="relative w-12 h-12 flex items-center justify-center">
+        <div className="absolute inset-0 rounded-2xl border-2 border-emerald-200 border-t-emerald-600 animate-spin" />
+        <img src="/icons/icon-192.png" alt="" className="w-8 h-8 rounded-xl object-contain shadow-sm" />
+      </div>
       <p className="text-xs font-semibold">{label}</p>
     </div>
   );
