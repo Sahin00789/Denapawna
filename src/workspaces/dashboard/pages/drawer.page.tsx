@@ -8,7 +8,7 @@ export default function DrawerPage() {
             <div className="p-4 sm:p-6 space-y-4 overflow-y-auto min-h-0 flex-1">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex-1 min-w-0 flex items-center justify-center py-1">
+                  <div className="flex-1 min-w-0 flex items-center justify-center py-1 dark:rounded-xl dark:bg-white/95 dark:px-3 dark:py-1.5">
                     <img src="/logo-banner.webp" alt="Denapawna" className="max-h-10 max-w-full object-contain" />
                   </div>
                   <button type="button" data-onclick="closeDrawer()" aria-label="Close menu" className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-lg leading-none shrink-0">&times;</button>

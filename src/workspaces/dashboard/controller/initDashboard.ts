@@ -92,7 +92,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       hasBusiness: false,
       tax: { enabled: false, label: 'GST', rate: 18, mode: 'exclusive', number: '' },
       user: { name: '', email: '', phone: '' },
-      business: { name: '', phone: '', address: '', city: '', pincode: '', publicListed: true, inviteCode: '' },
+      business: { name: '', phone: '', address: '', city: '', pincode: '', mapUrl: '', publicListed: true, inviteCode: '' },
       categories: [],
       contacts: [],
       parties: [],
@@ -429,6 +429,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (cityEl) cityEl.value = state.business.city || '';
     const pinEl = document.getElementById('bw-pincode') as HTMLInputElement | null;
     if (pinEl) pinEl.value = state.business.pincode || '';
+    const mapEl = document.getElementById('bw-map-url') as HTMLInputElement | null;
+    if (mapEl) mapEl.value = state.business.mapUrl || '';
     const pubEl = document.getElementById('bw-public-listed') as HTMLInputElement | null;
     if (pubEl) pubEl.checked = state.business.publicListed !== false;
     openModal('business-wizard-modal');
@@ -444,6 +446,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (cityEl) state.business.city = cityEl.value.trim();
     const pinEl = document.getElementById('bw-pincode') as HTMLInputElement | null;
     if (pinEl) state.business.pincode = pinEl.value.replace(/\D/g, '').slice(0, 6);
+    const mapEl = document.getElementById('bw-map-url') as HTMLInputElement | null;
+    if (mapEl) {
+      const rawUrl = mapEl.value.trim();
+      state.business.mapUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+    }
     const pubEl = document.getElementById('bw-public-listed') as HTMLInputElement | null;
     if (pubEl) state.business.publicListed = pubEl.checked;
     if (!state.business.inviteCode) state.business.inviteCode = 'DP-' + Math.floor(1000 + Math.random() * 9000);
@@ -2430,6 +2437,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white shrink-0">${state.hasBusiness ? 'Active' : 'Personal Mode'}</span>
             </div>
             <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? [b.address, b.city, b.pincode].filter(Boolean).join(' • ') || '—' : 'Set up a business to unlock Output & Stock')}</p>
+            ${state.hasBusiness && b.mapUrl && /^https?:\/\//i.test(b.mapUrl)
+              ? `<a href="${escapeHtml(b.mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white transition">
+                  <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><circle cx="12" cy="11" r="3" /></svg>
+                  <span>Google Maps linked</span>
+                </a>`
+              : ''}
           </div>
           ${state.hasBusiness
             ? `<button type="button" onclick="openBusinessWizard(2)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold shrink-0 transition cursor-pointer">

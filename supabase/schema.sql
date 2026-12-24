@@ -270,6 +270,7 @@ create table if not exists public.store_listings (
   store_address text not null default '',
   store_city text not null default '',
   store_pincode text not null default '',
+  store_map_url text not null default '',
   public_listed boolean not null default true,
   product_name text not null,
   sku text not null default '',

@@ -13,6 +13,7 @@ interface PublicListing {
   storeAddress: string;
   storeCity: string;
   storePincode: string;
+  storeMapUrl: string;
   productName: string;
   sku: string;
   barcode: string;
@@ -39,6 +40,17 @@ function readLocalState(): any {
   }
 }
 
+function normalizeMapUrl(raw: unknown): string {
+  const value = String(raw || '').trim();
+  if (!value || !/^https?:\/\//i.test(value)) return '';
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 /** Returns 2 for exact 6-digit pincode match, 1 for nearby prefix match (first 3+ digits), 0 otherwise. */
 function pincodeMatchScore(storePin: string, queryPin: string): number {
   const q = queryPin.replace(/\D/g, '');
@@ -61,6 +73,7 @@ function mapStateToListings(rawState: any): PublicListing[] {
   const storeAddress = String(biz.address || '').trim();
   const storeCity = String(biz.city || '').trim();
   const storePincode = String(biz.pincode || '').replace(/\D/g, '').slice(0, 6);
+  const storeMapUrl = normalizeMapUrl(biz.mapUrl);
 
   return products
     .filter((raw) => raw?.isActive !== false)
@@ -73,6 +86,7 @@ function mapStateToListings(rawState: any): PublicListing[] {
         storeAddress,
         storeCity,
         storePincode,
+        storeMapUrl,
         productName: p.name,
         sku: p.sku,
         barcode: p.barcode,
@@ -107,6 +121,7 @@ function mapRemoteRowToListing(row: any): PublicListing {
     storeAddress: String(row.store_address || ''),
     storeCity: String(row.store_city || ''),
     storePincode: String(row.store_pincode || '').replace(/\D/g, '').slice(0, 6),
+    storeMapUrl: normalizeMapUrl(row.store_map_url),
     productName: String(row.product_name || 'Product'),
     sku: String(row.sku || ''),
     barcode: String(row.barcode || ''),
@@ -225,11 +240,6 @@ export default function ProductsPortalPage() {
     });
     return list;
   }, [listings, query, pincode, category, storeFilter, sourceFilter, packagingFilter, inStockOnly, sortBy]);
-
-  const mapUrl = (l: PublicListing) => {
-    const loc = [l.storeName, l.storeAddress, l.storeCity, l.storePincode].filter(Boolean).join(', ');
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc)}`;
-  };
 
   return (
     <section className="flex-1 bg-slate-50 px-4 py-6 sm:px-6 sm:py-8">
@@ -477,24 +487,28 @@ export default function ProductsPortalPage() {
                         </span>
                       )}
                     </div>
-                    <div className="flex gap-2">
-                      {l.storePhone && (
-                        <a
-                          href={`tel:${l.storePhone}`}
-                          className="flex-1 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-emerald-700 text-center transition"
-                        >
-                          Call Store
-                        </a>
-                      )}
-                      <a
-                        href={mapUrl(l)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold text-center transition"
-                      >
-                        Directions
-                      </a>
-                    </div>
+                    {(l.storePhone || l.storeMapUrl) && (
+                      <div className="flex gap-2">
+                        {l.storePhone && (
+                          <a
+                            href={`tel:${l.storePhone}`}
+                            className="flex-1 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-emerald-700 text-center transition"
+                          >
+                            Call Store
+                          </a>
+                        )}
+                        {l.storeMapUrl && (
+                          <a
+                            href={l.storeMapUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold text-center transition"
+                          >
+                            Directions
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </article>
               );

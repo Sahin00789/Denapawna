@@ -270,7 +270,7 @@ export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions):
         <p class="text-[10px] font-medium text-slate-500 dark:text-slate-400">Thank you for your business!</p>
         <div class="inline-flex items-center gap-1.5 text-[10px] text-slate-400 shrink-0">
           <span>Powered by</span>
-          <img src="/logo-banner.webp" alt="Denapawna" class="h-3.5 object-contain opacity-85" />
+          <img src="/logo-banner.webp" alt="Denapawna" class="h-4 object-contain opacity-90 dark:bg-white/95 dark:rounded dark:px-1 dark:py-0.5" />
         </div>
       </div>
     </div>`;
