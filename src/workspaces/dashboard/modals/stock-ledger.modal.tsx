@@ -21,7 +21,14 @@ export default function StockLedgerModal() {
                 <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40"><p className="text-[9px] font-bold text-amber-600 uppercase">Adjusted</p><p id="sl-adj" className="text-xs font-extrabold">0</p></div>
                 <div className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"><p className="text-[9px] font-bold text-slate-500 uppercase">Current</p><p id="sl-cur" className="text-xs font-extrabold">0</p></div>
               </div>
-              <div id="sl-history-list" className="space-y-2"></div>
+              <div id="sl-batches-section" className="space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 px-0.5">Batches (Purchase &amp; Selling Rates)</p>
+                <div id="sl-batches-list" className="space-y-1.5"></div>
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 px-0.5">Stock Movements</p>
+                <div id="sl-history-list" className="space-y-2"></div>
+              </div>
             </div>
           </div>
         </div>

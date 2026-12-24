@@ -3,46 +3,147 @@ export default function ProductModal() {
     <>
       {/* ================= MODAL: ADD / EDIT PRODUCT ================= */}
         <div id="product-modal" className="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 backdrop-blur-md p-3 sm:p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-sm sm:max-w-md lg:max-w-xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden fade-in">
-            <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
-              <h3 id="prod-modal-title" className="text-base font-bold">Add Product</h3>
-              <button type="button" data-onclick="closeModal('product-modal')" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none">&times;</button>
-            </div>
-            <form data-onsubmit="submitProduct(event)" className="p-5 space-y-3">
-              <input id="prod-edit-id" type="hidden" value="" />
+          <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-md sm:max-w-lg lg:max-w-2xl max-h-[90vh] flex flex-col border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden fade-in">
+            <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between shrink-0">
               <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">Product Name</label>
+                <h3 id="prod-modal-title" className="text-base font-bold leading-tight">Add Product</h3>
+                <p className="text-[11px] text-emerald-100 mt-0.5">Unique catalog identity &amp; batch-ready stock</p>
+              </div>
+              <button type="button" data-onclick="closeModal('product-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none cursor-pointer">&times;</button>
+            </div>
+            <form data-onsubmit="submitProduct(event)" className="p-5 space-y-3 overflow-y-auto">
+              <input id="prod-edit-id" type="hidden" value="" />
+              <input id="prod-source-type" type="hidden" value="local" />
+              <input id="prod-packaging-type" type="hidden" value="loose" />
+
+              <div>
+                <label htmlFor="prod-name" className="block text-xs font-semibold text-slate-500 mb-1">Product Name</label>
                 <input id="prod-name" type="text" required placeholder="e.g. Basmati Rice" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-500">Source</label>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    <button id="prod-src-local" type="button" data-onclick="setProductSourceType('local')" className="py-1.5 rounded-lg text-xs font-bold transition bg-white dark:bg-slate-900 text-emerald-600 shadow-sm cursor-pointer">Local</button>
+                    <button id="prod-src-company" type="button" data-onclick="setProductSourceType('company')" className="py-1.5 rounded-lg text-xs font-bold transition text-slate-500 cursor-pointer">Company</button>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-500">Packaging</label>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    <button id="prod-pkg-loose" type="button" data-onclick="setProductPackagingType('loose')" className="py-1.5 rounded-lg text-xs font-bold transition bg-white dark:bg-slate-900 text-emerald-600 shadow-sm cursor-pointer">Loose</button>
+                    <button id="prod-pkg-packaged" type="button" data-onclick="setProductPackagingType('packaged')" className="py-1.5 rounded-lg text-xs font-bold transition text-slate-500 cursor-pointer">Packaged</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="prod-manufacturer-wrap" className="hidden">
+                <label htmlFor="prod-manufacturer" className="block text-xs font-semibold text-slate-500 mb-1">Manufacturing Company / Brand</label>
+                <input id="prod-manufacturer" type="text" list="manufacturer-datalist" placeholder="e.g. India Gate, Fortune, Tata" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                <datalist id="manufacturer-datalist"></datalist>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">Category</label>
+                  <label htmlFor="prod-cat" className="block text-xs font-semibold text-slate-500 mb-1">Category</label>
                   <select id="prod-cat" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">Unit</label>
+                  <label htmlFor="prod-unit" className="block text-xs font-semibold text-slate-500 mb-1">Base Unit</label>
                   <select id="prod-unit" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     <option value="pcs">pcs</option>
                     <option value="kg">kg</option>
+                    <option value="g">g</option>
                     <option value="ltr">ltr</option>
+                    <option value="ml">ml</option>
                     <option value="box">box</option>
                     <option value="bag">bag</option>
                   </select>
                 </div>
-              </div>
-              <div id="prod-price-qty-wrap" className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">Selling Rate (₹)</label>
-                  <input id="prod-price" type="number" step="0.01" min="0" placeholder="0" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">Opening Stock</label>
-                  <input id="prod-qty" type="number" step="0.01" min="0" placeholder="0" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                <div className="col-span-2 sm:col-span-1">
+                  <label htmlFor="prod-reorder" className="block text-xs font-semibold text-slate-500 mb-1">Low Stock Alert</label>
+                  <input id="prod-reorder" type="number" step="1" min="0" defaultValue="5" placeholder="5" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
               </div>
+
+              <div id="prod-pack-wrap" className="hidden grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <div>
+                  <label htmlFor="prod-pack-size" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Pack Size</label>
+                  <input id="prod-pack-size" type="number" step="0.001" min="0.001" defaultValue="1" placeholder="e.g. 500" className="w-full px-2.5 py-1.5 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+                <div>
+                  <label htmlFor="prod-pack-unit" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Pack Type</label>
+                  <select id="prod-pack-unit" className="w-full px-2.5 py-1.5 text-sm rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <option value="pouch">pouch</option>
+                    <option value="packet">packet</option>
+                    <option value="bottle">bottle</option>
+                    <option value="jar">jar</option>
+                    <option value="box">box</option>
+                    <option value="bag">bag</option>
+                    <option value="carton">carton</option>
+                  </select>
+                </div>
+                <div className="col-span-2 sm:col-span-1">
+                  <label htmlFor="prod-mrp" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">MRP (₹)</label>
+                  <input id="prod-mrp" type="number" step="0.01" min="0" placeholder="0" className="w-full px-2.5 py-1.5 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="prod-sku" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">SKU (auto if blank)</label>
+                  <input id="prod-sku" type="text" placeholder="Auto-generated" className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+                <div>
+                  <label htmlFor="prod-barcode" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Barcode (optional)</label>
+                  <div className="flex items-stretch gap-1.5">
+                    <input id="prod-barcode" type="text" placeholder="EAN / UPC" className="flex-1 min-w-0 px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                    <button
+                      type="button"
+                      data-onclick="openBarcodeScanner('product')"
+                      title="Scan barcode with camera"
+                      aria-label="Scan barcode with camera"
+                      className="px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                        <circle cx="12" cy="13" r="3" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <div className="col-span-2 sm:col-span-1">
+                  <label htmlFor="prod-hsn" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">HSN / GST %</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input id="prod-hsn" type="text" placeholder="HSN" className="w-full px-2 py-2 text-xs font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                    <input id="prod-tax-rate" type="number" step="0.1" min="0" max="100" placeholder="0%" className="w-full px-2 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                  </div>
+                </div>
+              </div>
+
+              <div id="prod-price-qty-wrap" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50">
+                <div>
+                  <label htmlFor="prod-purchase-price" className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-300 mb-1">Purchase ₹</label>
+                  <input id="prod-purchase-price" type="number" step="0.01" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+                <div>
+                  <label htmlFor="prod-price" className="block text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-1">Selling ₹</label>
+                  <input id="prod-price" type="number" step="0.01" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+                <div>
+                  <label htmlFor="prod-qty" className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">Opening Qty</label>
+                  <input id="prod-qty" type="number" step="0.001" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+                <div>
+                  <label htmlFor="prod-expiry" className="block text-[10px] font-bold text-slate-500 mb-1">Expiry (opt.)</label>
+                  <input id="prod-expiry" type="date" className="w-full px-2 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+              </div>
+
               <div className="pt-1 flex gap-2">
-                <button type="button" data-onclick="closeModal('product-modal')" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Cancel</button>
-                <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">Save Product</button>
+                <button type="button" data-onclick="closeModal('product-modal')" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Cancel</button>
+                <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Save Product</button>
               </div>
             </form>
           </div>

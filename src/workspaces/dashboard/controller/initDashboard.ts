@@ -5,6 +5,20 @@ import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatB
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
 import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
+import { BARCODE_OPEN_EVENT, BARCODE_SCANNED_EVENT } from '../modals/barcode-scanner.modal';
+import {
+  addProductBatch,
+  applyBatchSale,
+  findMatchingProduct,
+  formatPackSummary,
+  generateBatchCode,
+  getAvailableManufacturers,
+  normalizeProduct,
+  recomputeProductAggregates,
+  type PackagingType,
+  type ProductRecord,
+  type SourceType,
+} from '../../../lib/products';
 
 export function initDashboard(): { getState: () => any; cleanup: () => void } | undefined {
   if ((window as any).__denapawnaInitialized) return;
@@ -24,7 +38,27 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let currentRateProdId = null;
   let currentLedgerProdId = null;
   let currentAdjustProdId = null;
-  let txItems: Array<{ itemId: string; itemName: string; unit: string; price: number; qty: number }> = [];
+  let txItems: Array<{
+    itemId: string;
+    itemName: string;
+    unit: string;
+    price: number;
+    qty: number;
+    isNew?: boolean;
+    category?: string;
+    sourceType?: SourceType;
+    manufacturer?: string;
+    packagingType?: PackagingType;
+    baseUnit?: string;
+    packSize?: number;
+    packUnit?: string | null;
+    purchaseRate?: number;
+    sellingRate?: number;
+    mrp?: number;
+    expiryDate?: string;
+    barcode?: string;
+    sku?: string;
+  }> = [];
   const PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque', 'Credit'];
   const DUE_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
   let txModes: string[] = ['Cash'];
@@ -84,6 +118,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!Array.isArray(s.monitoredKhatas)) s.monitoredKhatas = [];
     if (!Array.isArray(s.activeDevices)) s.activeDevices = [];
     if (!Array.isArray(s.products)) s.products = [];
+    const normalizedProducts: ProductRecord[] = [];
+    s.products.forEach((p: any) => {
+      normalizedProducts.push(normalizeProduct(p, normalizedProducts));
+    });
+    s.products = normalizedProducts;
     if (!Array.isArray(s.transactions)) s.transactions = [];
     if (!Array.isArray(s.bills)) s.bills = [];
     recalculateSettlements(s);
@@ -546,9 +585,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }).join('');
   }
 
-  const TX_AMOUNT_BASE = 'w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500';
-  const TX_AMOUNT_EDIT_CLS = `${TX_AMOUNT_BASE} bg-slate-50 dark:bg-slate-800`;
-  const TX_AMOUNT_AUTO_CLS = `${TX_AMOUNT_BASE} bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 cursor-default`;
+  const TX_AMOUNT_AUTO_CLS = 'w-full px-3 py-2 text-sm font-bold rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 cursor-not-allowed focus:outline-none';
   function getTxItemsTotal() {
     return txItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
   }
@@ -558,66 +595,94 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function getTxDatedPaymentsTotal() {
     return txDatedPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   }
+  function getTxSubtotal(): { subtotal: number; source: 'items' | 'dated' | 'splits' | 'none' } {
+    const itemsTotal = getTxItemsTotal();
+    if (txItems.length > 0 && itemsTotal > 0) return { subtotal: Math.round(itemsTotal * 100) / 100, source: 'items' };
+    const datedTotal = getTxDatedPaymentsTotal();
+    if (txDatedPayments.length > 0 && datedTotal > 0) return { subtotal: Math.round(datedTotal * 100) / 100, source: 'dated' };
+    const splitsTotal = getTxSplitsTotal();
+    if (txModes.length > 1 && splitsTotal > 0) return { subtotal: Math.round(splitsTotal * 100) / 100, source: 'splits' };
+    return { subtotal: 0, source: 'none' };
+  }
+  function getTxDiscount(subtotal: number): { type: 'flat' | 'percent'; value: number; amount: number; overLimit: boolean } {
+    const type: 'flat' | 'percent' = (document.getElementById('tx-discount-type') as HTMLInputElement | null)?.value === 'percent' ? 'percent' : 'flat';
+    const rawVal = Math.max(0, parseFloat((document.getElementById('tx-discount-value') as HTMLInputElement | null)?.value || '0') || 0);
+    if (type === 'percent') {
+      const overLimit = rawVal > 100;
+      const pct = Math.min(100, rawVal);
+      return { type, value: rawVal, amount: Math.round((subtotal * pct / 100) * 100) / 100, overLimit };
+    }
+    const overLimit = subtotal > 0 && rawVal > subtotal + 0.009;
+    return { type, value: rawVal, amount: Math.round(Math.min(subtotal, rawVal) * 100) / 100, overLimit };
+  }
+  function setTxDiscountType(nextType: 'flat' | 'percent') {
+    const t: 'flat' | 'percent' = nextType === 'percent' ? 'percent' : 'flat';
+    const el = document.getElementById('tx-discount-type') as HTMLInputElement | null;
+    if (el) el.value = t;
+    const flatBtn = document.getElementById('tx-disc-btn-flat');
+    const pctBtn = document.getElementById('tx-disc-btn-pct');
+    if (flatBtn) flatBtn.className = `px-2.5 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${t === 'flat' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    if (pctBtn) pctBtn.className = `px-2.5 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${t === 'percent' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    syncTxAmount();
+  }
   function syncTxAmount() {
     const amtEl = document.getElementById('tx-amount') as HTMLInputElement | null;
     const hintEl = document.getElementById('tx-amount-hint');
+    const discPreviewEl = document.getElementById('tx-discount-preview');
     if (!amtEl) return;
+    amtEl.readOnly = true;
+    amtEl.disabled = true;
+    amtEl.className = TX_AMOUNT_AUTO_CLS;
+
+    const { subtotal, source } = getTxSubtotal();
+    const disc = getTxDiscount(subtotal);
+    const netAmount = Math.max(0, Math.round((subtotal - disc.amount) * 100) / 100);
+    amtEl.value = subtotal > 0 ? netAmount.toFixed(2) : '';
+
+    if (discPreviewEl) {
+      discPreviewEl.textContent = disc.amount > 0
+        ? `− ${formatINR(disc.amount)}${disc.type === 'percent' ? ` (${Math.min(100, disc.value)}%)` : ''}`
+        : '— ₹0';
+      discPreviewEl.className = `text-[11px] font-bold whitespace-nowrap shrink-0 ${disc.overLimit ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`;
+    }
+
+    if (hintEl) {
+      if (source === 'none') {
+        hintEl.textContent = 'Add item(s) or payment(s) to calculate';
+        hintEl.className = 'block text-[10px] font-semibold text-slate-400 mt-1';
+      } else {
+        const srcText = source === 'items' ? 'items' : (source === 'dated' ? `${txDatedPayments.length} payment ${txDatedPayments.length === 1 ? 'date' : 'dates'}` : 'payment splits');
+        hintEl.textContent = disc.amount > 0
+          ? `${formatINR(subtotal)} − ${formatINR(disc.amount)} discount (${srcText})`
+          : `Auto-calculated from ${srcText}`;
+        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
+      }
+    }
+
     const fromItems = txItems.length > 0;
     const datedMode = txDatedPayments.length > 0;
     const datedTotal = getTxDatedPaymentsTotal();
     const splitsTotal = getTxSplitsTotal();
-    if (fromItems) {
-      amtEl.value = getTxItemsTotal().toFixed(2);
-      amtEl.readOnly = true;
-      amtEl.className = TX_AMOUNT_AUTO_CLS;
-      if (hintEl) {
-        hintEl.textContent = 'Auto-calculated from items';
-        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
-      }
-    } else if (datedMode && datedTotal > 0) {
-      amtEl.value = datedTotal.toFixed(2);
-      amtEl.readOnly = true;
-      amtEl.className = TX_AMOUNT_AUTO_CLS;
-      if (hintEl) {
-        hintEl.textContent = `Auto-calculated from ${txDatedPayments.length} payment ${txDatedPayments.length === 1 ? 'date' : 'dates'}`;
-        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
-      }
-    } else if (!datedMode && txModes.length > 1 && splitsTotal > 0 && txModes.every(m => (Number(txModeAmounts[m]) || 0) > 0)) {
-      amtEl.value = splitsTotal.toFixed(2);
-      amtEl.readOnly = true;
-      amtEl.className = TX_AMOUNT_AUTO_CLS;
-      if (hintEl) {
-        hintEl.textContent = 'Auto-calculated from payment splits';
-        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
-      }
-    } else {
-      amtEl.readOnly = false;
-      amtEl.className = TX_AMOUNT_EDIT_CLS;
-      if (hintEl) { hintEl.textContent = ''; hintEl.className = 'hidden'; }
-    }
     const splitStatus = document.getElementById('tx-split-status');
     if (splitStatus) {
-      const itemsTotal = getTxItemsTotal();
-      if (datedMode && fromItems) {
-        const diff = Math.round((itemsTotal - datedTotal) * 100) / 100;
+      if (disc.overLimit) {
+        splitStatus.textContent = disc.type === 'percent' ? 'Discount cannot exceed 100%' : `Discount cannot exceed subtotal (${formatINR(subtotal)})`;
+        splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+      } else if (datedMode && fromItems) {
+        const target = netAmount;
+        const diff = Math.round((target - datedTotal) * 100) / 100;
         if (Math.abs(diff) > 0.009) {
           splitStatus.innerHTML = diff > 0
-            ? `<span class="text-amber-600 dark:text-amber-400">Paid ${formatINR(datedTotal)} of ${formatINR(itemsTotal)} • Remaining ${formatINR(diff)}</span> <button type="button" onclick="addRemainingTxPaymentDate()" class="underline font-extrabold text-emerald-600 dark:text-emerald-400 cursor-pointer ml-1">+ Add remaining</button>`
-            : `<span class="text-rose-600 dark:text-rose-400">Payments (${formatINR(datedTotal)}) exceed bill total (${formatINR(itemsTotal)})</span>`;
+            ? `<span class="text-amber-600 dark:text-amber-400">Paid ${formatINR(datedTotal)} of ${formatINR(target)} • Remaining ${formatINR(diff)}</span> <button type="button" onclick="addRemainingTxPaymentDate()" class="underline font-extrabold text-emerald-600 dark:text-emerald-400 cursor-pointer ml-1">+ Add remaining</button>`
+            : `<span class="text-rose-600 dark:text-rose-400">Payments (${formatINR(datedTotal)}) exceed net total (${formatINR(target)})</span>`;
           splitStatus.className = 'text-[10px] font-bold pt-1';
         } else {
           splitStatus.textContent = `Paid in full across ${txDatedPayments.length} ${txDatedPayments.length === 1 ? 'entry' : 'entries'} (${formatINR(datedTotal)})`;
           splitStatus.className = 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400 pt-1';
         }
-      } else if (!datedMode) {
-        const targetTotal = fromItems ? itemsTotal : (parseFloat(amtEl.value) || 0);
-        if (txModes.length > 1 && splitsTotal > 0 && targetTotal > 0 && Math.abs(splitsTotal - targetTotal) > 0.009) {
-          splitStatus.textContent = `Splits (${formatINR(splitsTotal)}) must match total (${formatINR(targetTotal)})`;
-          splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
-        } else {
-          splitStatus.textContent = '';
-          splitStatus.className = 'hidden';
-        }
+      } else if (!datedMode && txModes.length > 1 && splitsTotal > 0 && fromItems && Math.abs(splitsTotal - netAmount) > 0.009) {
+        splitStatus.textContent = `Splits (${formatINR(splitsTotal)}) must match net total (${formatINR(netAmount)})`;
+        splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
       } else {
         splitStatus.textContent = '';
         splitStatus.className = 'hidden';
@@ -632,16 +697,47 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       container.innerHTML = `<button type="button" onclick="openItemPickerModal()" class="w-full px-3 py-2.5 text-left text-xs font-semibold text-slate-400 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 hover:text-emerald-600 transition cursor-pointer">+ Select stock items (optional)</button>`;
       return;
     }
-    container.innerHTML = txItems.map((it, idx) => `
-      <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center gap-2">
-        <div class="min-w-0 flex-1">
-          <p class="text-xs font-bold truncate">${escapeHtml(it.itemName)}</p>
-          <p class="text-[10px] text-slate-500">${formatINR(it.price)}/${escapeHtml(it.unit || 'pc')}</p>
+    container.innerHTML = txItems.map((it, idx) => {
+      const packText = formatPackSummary({
+        packagingType: it.packagingType || 'loose',
+        packSize: it.packSize || 1,
+        packUnit: it.packUnit || null,
+        baseUnit: it.baseUnit || it.unit || 'pcs',
+        unit: it.unit || 'pcs',
+      });
+      const srcTag = it.sourceType === 'company' && it.manufacturer ? it.manufacturer : (it.sourceType === 'local' ? 'Local' : '');
+      return `
+      <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border ${it.isNew ? 'border-emerald-300 dark:border-emerald-700' : 'border-slate-200 dark:border-slate-700'} space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+            ${it.isNew ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 shrink-0">NEW</span>` : ''}
+            <p class="text-xs font-bold truncate">${escapeHtml(it.itemName)}</p>
+            <span class="px-1.5 py-0.5 rounded-full text-[8px] font-bold bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 shrink-0">${escapeHtml(packText)}</span>
+            ${srcTag ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] font-bold ${it.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'} shrink-0">${escapeHtml(srcTag)}</span>` : ''}
+          </div>
+          <button type="button" onclick="removeTxItem(${idx})" aria-label="Remove item" class="w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
         </div>
-        <input type="number" step="0.01" min="0.01" value="${it.qty}" oninput="updateTxItemQty(${idx}, this.value)" aria-label="Quantity" class="w-16 px-2 py-1 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-        <span id="tx-item-sub-${idx}" class="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap w-16 text-right">${formatINR(it.price * it.qty)}</span>
-        <button type="button" onclick="removeTxItem(${idx})" aria-label="Remove item" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
-      </div>`).join('');
+        <div class="flex items-center gap-2">
+          <label class="flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+            <span>₹</span>
+            <input type="number" step="0.01" min="0" value="${it.price}" oninput="updateTxItemPrice(${idx}, this.value)" aria-label="Item rate" class="w-16 px-1.5 py-1 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            <span>/${escapeHtml(it.unit || 'pcs')}</span>
+          </label>
+          <span class="text-[10px] text-slate-400">×</span>
+          <input type="number" step="0.001" min="0.001" value="${it.qty}" oninput="updateTxItemQty(${idx}, this.value)" aria-label="Quantity" class="w-16 px-1.5 py-1 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <span id="tx-item-sub-${idx}" class="ml-auto text-xs font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">${formatINR(it.price * it.qty)}</span>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  function updateTxItemPrice(idx: number, val: string) {
+    const it = txItems[idx];
+    if (!it) return;
+    const price = Math.max(0, parseFloat(val) || 0);
+    it.price = price;
+    const subEl = document.getElementById(`tx-item-sub-${idx}`);
+    if (subEl) subEl.textContent = formatINR(price * it.qty);
+    syncTxAmount();
   }
   function updateTxItemQty(idx: number, val: string) {
     const it = txItems[idx];
@@ -1019,24 +1115,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const defaultDate = (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO();
     const defaultMode = txModes[0] || 'Cash';
     if (!txDatedPayments.length) {
-      const existingAmt = parseFloat((document.getElementById('tx-amount') as HTMLInputElement | null)?.value || '') || 0;
       const itemsTotal = getTxItemsTotal();
       if (txModes.length > 1 && getTxSplitsTotal() > 0) {
         txModes.forEach(m => {
           const a = Number(txModeAmounts[m]) || 0;
           if (a > 0) txDatedPayments.push({ date: defaultDate, mode: m, amount: a });
         });
-      } else if (existingAmt > 0 && itemsTotal <= 0) {
-        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: existingAmt });
       } else if (itemsTotal > 0) {
-        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: Math.round(itemsTotal * 100) / 100 });
+        const netTarget = Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100);
+        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: netTarget });
       } else {
         txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: 0 });
       }
-      txDatedPayments.push({ date: todayISO(), mode: defaultMode, amount: 0 });
     } else {
       const itemsTotal = getTxItemsTotal();
-      const rem = itemsTotal > 0 ? Math.max(0, Math.round((itemsTotal - getTxDatedPaymentsTotal()) * 100) / 100) : 0;
+      const netTarget = itemsTotal > 0 ? Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100) : 0;
+      const rem = itemsTotal > 0 ? Math.max(0, Math.round((netTarget - getTxDatedPaymentsTotal()) * 100) / 100) : 0;
       txDatedPayments.push({ date: todayISO(), mode: defaultMode, amount: rem });
     }
     renderTxDatedPayments();
@@ -1044,7 +1138,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
   function addRemainingTxPaymentDate() {
     const itemsTotal = getTxItemsTotal();
-    const rem = Math.max(0, Math.round((itemsTotal - getTxDatedPaymentsTotal()) * 100) / 100);
+    const netTarget = Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100);
+    const rem = Math.max(0, Math.round((netTarget - getTxDatedPaymentsTotal()) * 100) / 100);
     if (rem <= 0) return;
     txDatedPayments.push({ date: todayISO(), mode: txModes[0] || 'Cash', amount: rem });
     renderTxDatedPayments();
@@ -1119,7 +1214,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (titleEl) titleEl.textContent = isIn ? 'Add Input Entry' : 'Add Output Entry';
     const subEl = document.getElementById('tx-modal-subtitle');
     if (subEl) {
-      subEl.textContent = isIn ? 'Record money received or sale in Khata' : 'Record money paid or purchase in Khata';
+      subEl.textContent = isIn ? 'Purchase / stock in & money received' : 'Sale / stock out & money paid';
       subEl.className = `text-[11px] ${isIn ? 'text-emerald-100' : 'text-rose-100'} mt-0.5`;
     }
     const partyLabel = document.getElementById('tx-party-label');
@@ -1146,6 +1241,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     (document.getElementById('tx-amount') as HTMLInputElement).value = '';
     (document.getElementById('tx-date') as HTMLInputElement).value = todayISO();
     (document.getElementById('tx-notes') as HTMLInputElement).value = '';
+    const discValEl = document.getElementById('tx-discount-value') as HTMLInputElement | null;
+    if (discValEl) discValEl.value = '';
+    setTxDiscountType('flat');
     clearSelectedTxParty();
     refreshRegisteredProfiles();
     txItems = [];
@@ -1157,12 +1255,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderTxDatedPayments();
     syncTxAmount();
     openModal('tx-modal');
-    setTimeout(() => (document.getElementById('tx-amount') as HTMLInputElement | null)?.focus(), 50);
+    setTimeout(() => (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus(), 50);
   }
   async function submitTx(e) {
     e.preventDefault();
     const type = (document.getElementById('tx-type') as HTMLInputElement).value === 'out' ? 'out' : 'in';
-    const validItems = txItems.filter(it => it.itemId && Number(it.qty) > 0).map(it => ({ ...it, qty: Number(it.qty) }));
+    const validItems = txItems.filter(it => (it.itemId || it.isNew) && it.itemName && Number(it.qty) > 0).map(it => ({ ...it, qty: Number(it.qty), price: Math.max(0, Number(it.price) || 0) }));
     if (txItems.length > 0 && validItems.length === 0) {
       showToast('Enter a valid quantity (> 0) for selected items or remove them', 'error');
       return;
@@ -1178,20 +1276,27 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     const datedTotal = datedValid.reduce((s, p) => s + Number(p.amount || 0), 0);
     const splitsTotal = getTxSplitsTotal();
-    const enteredAmount = parseFloat((document.getElementById('tx-amount') as HTMLInputElement).value) || 0;
-    const allSplitsFilled = !datedMode && txModes.length > 1 && txModes.every(m => (Number(txModeAmounts[m]) || 0) > 0);
-    const amount = itemsTotal > 0 ? itemsTotal : (datedMode ? datedTotal : (allSplitsFilled ? splitsTotal : enteredAmount));
+    const subtotal = Math.round((itemsTotal > 0 ? itemsTotal : (datedMode ? datedTotal : splitsTotal)) * 100) / 100;
+    if (subtotal <= 0) {
+      showToast('Add stock item(s) or payment amount(s) to calculate Amount', 'error');
+      return;
+    }
+    const disc = getTxDiscount(subtotal);
+    if (disc.overLimit) {
+      showToast(disc.type === 'percent' ? 'Discount cannot exceed 100%' : `Discount cannot exceed subtotal (${formatINR(subtotal)})`, 'error');
+      return;
+    }
+    const amount = Math.max(0, Math.round((subtotal - disc.amount) * 100) / 100);
     if (amount <= 0) {
-      showToast('Enter an amount greater than 0', 'error');
-      (document.getElementById('tx-amount') as HTMLInputElement | null)?.focus();
+      showToast('Final amount after discount must be greater than 0', 'error');
       return;
     }
-    if (datedMode && itemsTotal > 0 && datedTotal > itemsTotal + 0.009) {
-      showToast(`Payments (${formatINR(datedTotal)}) exceed bill total (${formatINR(itemsTotal)})`, 'error');
+    if (datedMode && itemsTotal > 0 && datedTotal > amount + 0.009) {
+      showToast(`Payments (${formatINR(datedTotal)}) exceed net total (${formatINR(amount)})`, 'error');
       return;
     }
-    if (!datedMode && txModes.length > 1 && splitsTotal > 0 && Math.abs(splitsTotal - amount) > 0.009) {
-      showToast(`Split amounts (${formatINR(splitsTotal)}) must add up to ${formatINR(amount)}`, 'error');
+    if (!datedMode && txModes.length > 1 && splitsTotal > 0 && itemsTotal > 0 && Math.abs(splitsTotal - amount) > 0.009) {
+      showToast(`Split amounts (${formatINR(splitsTotal)}) must add up to net total (${formatINR(amount)})`, 'error');
       return;
     }
     const date = (document.getElementById('tx-date') as HTMLInputElement).value || todayISO();
@@ -1225,28 +1330,119 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const modes = Array.from(new Set(payments.map(p => p.mode)));
     const mode = modes.join(', ');
     const notes = (document.getElementById('tx-notes') as HTMLInputElement).value.trim();
-    validItems.forEach(it => {
-      const p = state.products.find(x => x.id === it.itemId);
-      if (p) {
-        if (type === 'in') p.qty = Math.max(0, Number(p.qty) - it.qty);
-        else p.qty = Number(p.qty) + it.qty;
-        p.stockHistory = p.stockHistory || [];
-        p.stockHistory.unshift({ type: type === 'in' ? 'out' : 'in', qty: it.qty, note: `${type === 'in' ? 'Sale' : 'Purchase'} • ${party}`, date });
+    const isInTx = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    let newProductsAdded = 0;
+    let batchesCreated = 0;
+    let shortfallItems = 0;
+    const savedItems = validItems.map(it => {
+      let p: ProductRecord | null = findMatchingProduct(state.products, {
+        id: it.itemId,
+        barcode: it.barcode,
+        sku: it.sku,
+        name: it.itemName,
+        sourceType: it.sourceType,
+        manufacturer: it.manufacturer,
+        packagingType: it.packagingType,
+        baseUnit: it.baseUnit || it.unit,
+        packSize: it.packSize,
+        packUnit: it.packUnit,
+      });
+      if (!p && it.isNew) {
+        const category = String(it.category || state.categories[0] || 'General').trim() || 'General';
+        if (!state.categories.some((c: string) => c.toLowerCase() === category.toLowerCase())) {
+          state.categories.push(category);
+        }
+        const purchaseRate = type === 'in' ? it.price : Math.max(0, Number(it.purchaseRate) || 0);
+        const sellingRate = Math.max(0, Number(it.sellingRate ?? it.price) || 0);
+        p = normalizeProduct({
+          id: uid(),
+          name: String(it.itemName).trim(),
+          sku: it.sku || '',
+          barcode: it.barcode || '',
+          sourceType: it.sourceType || 'local',
+          manufacturer: it.manufacturer || '',
+          packagingType: it.packagingType || 'loose',
+          category,
+          baseUnit: it.baseUnit || it.unit || 'pcs',
+          packSize: it.packSize || 1,
+          packUnit: it.packUnit ?? null,
+          purchaseRate,
+          sellingRate,
+          mrp: it.mrp || 0,
+          qty: 0,
+          batches: [],
+          rateHistory: sellingRate > 0 ? [{ price: sellingRate, purchaseRate, date }] : [],
+          stockHistory: [],
+        }, state.products);
+        state.products.unshift(p);
+        newProductsAdded += 1;
       }
+      if (p) {
+        if (type === 'in') {
+          const batch = addProductBatch(p, {
+            purchaseDate: date,
+            expiryDate: it.expiryDate || '',
+            supplierEmail: partyEmail,
+            supplierName: party,
+            sourceTxId: '',
+            purchaseRate: it.price,
+            sellingRate: it.sellingRate !== undefined ? it.sellingRate : p.sellingRate,
+            mrp: it.mrp,
+            qty: it.qty,
+            notes: `Purchase • ${party}${it.price > 0 ? ` @ ${formatINR(it.price)}` : ''}`,
+          });
+          batchesCreated += 1;
+          return {
+            itemId: p.id,
+            batchId: batch.id,
+            batchCode: batch.batchCode,
+            itemName: p.name,
+            unit: p.unit,
+            price: it.price,
+            purchaseRate: it.price,
+            sellingRate: batch.sellingRate,
+            qty: it.qty,
+          };
+        }
+        const sale = applyBatchSale(p, it.qty, {
+          date,
+          party,
+          sellingRate: it.price,
+        });
+        if (sale.shortfall > 0.0005) shortfallItems += 1;
+        return {
+          itemId: p.id,
+          batchId: sale.allocations[0]?.batchId || '',
+          batchCode: sale.allocations.map(a => a.batchCode).join(', '),
+          batchAllocations: sale.allocations,
+          itemName: p.name,
+          unit: p.unit,
+          price: it.price,
+          purchaseRate: it.qty > 0 ? Math.round((sale.cogs / it.qty) * 100) / 100 : 0,
+          sellingRate: it.price,
+          cogs: sale.cogs,
+          profit: sale.profit,
+          qty: it.qty,
+        };
+      }
+      return { itemId: it.itemId || '', itemName: it.itemName, unit: it.unit || 'pcs', price: it.price, qty: it.qty };
     });
-    const first = validItems[0];
+    void isInTx;
+    const first = savedItems[0];
     const tx = {
       id: uid(),
       createdAt: new Date().toISOString(),
       type,
       amount,
+      subtotal,
+      ...(disc.amount > 0 ? { discount: { type: disc.type, value: disc.value, amount: disc.amount } } : {}),
       date,
       party,
       partyEmail,
       itemId: first ? first.itemId : '',
-      itemName: validItems.map(it => it.itemName).join(', '),
-      itemQty: validItems.reduce((s, it) => s + it.qty, 0),
-      items: validItems,
+      itemName: savedItems.map(it => it.itemName).join(', '),
+      itemQty: savedItems.reduce((s, it) => s + it.qty, 0),
+      items: savedItems,
       mode,
       modes,
       payments,
@@ -1258,7 +1454,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txModes = ['Cash'];
     txModeAmounts = {};
     txDatedPayments = [];
-    saveState(); closeModal('tx-modal'); renderAll(); showToast('Entry saved!');
+    saveState(); closeModal('tx-modal'); renderAll();
+    const parts: string[] = ['Entry saved'];
+    if (newProductsAdded > 0) parts.push(`${newProductsAdded} new ${newProductsAdded === 1 ? 'item' : 'items'} created`);
+    if (batchesCreated > 0) parts.push(`${batchesCreated} ${batchesCreated === 1 ? 'batch' : 'batches'} added`);
+    if (shortfallItems > 0) parts.push(`${shortfallItems} low-stock shortfall`);
+    showToast(parts.join(' • '));
   }
   function openTxDetailModal(id) {
     const t = state.transactions.find(x => x.id === id); if (!t) return;
@@ -1487,7 +1688,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       '',
       ...(isMixed
         ? [`Total Received: +${formatINR(totalIn)}`, `Total Given: -${formatINR(totalOut)}`, `Net (${netBalance >= 0 ? 'Received' : 'Given'}): *${formatINR(grandTotal)}*`]
-        : [`Total: *${formatINR(grandTotal)}*`]),
+        : [
+            ...(bill.discount && Number(bill.discount.amount) > 0
+              ? [`Subtotal: ${formatINR(bill.subtotal ?? (bill.amount + bill.discount.amount))}`, `Discount${bill.discount.type === 'percent' ? ` (${bill.discount.value}%)` : ''}: -${formatINR(bill.discount.amount)}`]
+              : []),
+            `Total: *${formatINR(grandTotal)}*`,
+          ]),
       bill.notes ? `Note: ${bill.notes}` : '',
       '',
       `Verify genuineness: ${fullUrl}`,
@@ -1506,28 +1712,210 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
   }
 
-  function openItemPickerModal() { itemPickerCategory = 'All'; document.getElementById('item-picker-search').value = ''; renderItemPicker(); openModal('item-picker-modal'); }
+  function openItemPickerModal() {
+    itemPickerCategory = 'All';
+    (document.getElementById('item-picker-search') as HTMLInputElement).value = '';
+    closeNewItemInPicker();
+    renderItemPicker();
+    openModal('item-picker-modal');
+  }
+  function syncManufacturerDatalist() {
+    const dl = document.getElementById('manufacturer-datalist');
+    if (!dl) return;
+    dl.innerHTML = getAvailableManufacturers(state.products)
+      .map(m => `<option value="${escapeHtml(m)}"></option>`).join('');
+  }
+  function setPickerNewSourceType(src: SourceType) {
+    const next: SourceType = src === 'company' ? 'company' : 'local';
+    const hidden = document.getElementById('ip-new-source-type') as HTMLInputElement | null;
+    if (hidden) hidden.value = next;
+    const localBtn = document.getElementById('ip-src-local');
+    const compBtn = document.getElementById('ip-src-company');
+    if (localBtn) localBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'local' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    if (compBtn) compBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'company' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    const mfgWrap = document.getElementById('ip-new-mfg-wrap');
+    const mfgInput = document.getElementById('ip-new-manufacturer') as HTMLInputElement | null;
+    if (mfgWrap) mfgWrap.classList.toggle('hidden', next !== 'company');
+    if (mfgInput) mfgInput.required = next === 'company';
+  }
+  function setPickerNewPackagingType(pkg: PackagingType) {
+    const next: PackagingType = pkg === 'packaged' ? 'packaged' : 'loose';
+    const hidden = document.getElementById('ip-new-packaging-type') as HTMLInputElement | null;
+    if (hidden) hidden.value = next;
+    const looseBtn = document.getElementById('ip-pkg-loose');
+    const pkgBtn = document.getElementById('ip-pkg-packaged');
+    if (looseBtn) looseBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'loose' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    if (pkgBtn) pkgBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'packaged' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    document.getElementById('ip-new-packsize-wrap')?.classList.toggle('hidden', next !== 'packaged');
+    document.getElementById('ip-new-packunit-wrap')?.classList.toggle('hidden', next !== 'packaged');
+  }
+  function openNewItemInPicker(prefillName = '') {
+    const form = document.getElementById('item-picker-new-form');
+    if (!form) return;
+    syncManufacturerDatalist();
+    const catSel = document.getElementById('ip-new-cat') as HTMLSelectElement | null;
+    if (catSel) {
+      const cats = state.categories.length ? state.categories : ['General'];
+      catSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      if (itemPickerCategory !== 'All' && cats.includes(itemPickerCategory)) catSel.value = itemPickerCategory;
+    }
+    const nameEl = document.getElementById('ip-new-name') as HTMLInputElement | null;
+    const searchVal = String((document.getElementById('item-picker-search') as HTMLInputElement | null)?.value || '').trim();
+    if (nameEl) nameEl.value = prefillName || searchVal;
+    const mfgEl = document.getElementById('ip-new-manufacturer') as HTMLInputElement | null;
+    if (mfgEl) mfgEl.value = '';
+    const packSizeEl = document.getElementById('ip-new-pack-size') as HTMLInputElement | null;
+    if (packSizeEl) packSizeEl.value = '1';
+    const purEl = document.getElementById('ip-new-purchase-price') as HTMLInputElement | null;
+    if (purEl) purEl.value = '';
+    const priceEl = document.getElementById('ip-new-price') as HTMLInputElement | null;
+    if (priceEl) priceEl.value = '';
+    const qtyEl = document.getElementById('ip-new-qty') as HTMLInputElement | null;
+    if (qtyEl) qtyEl.value = '1';
+    const expEl = document.getElementById('ip-new-expiry') as HTMLInputElement | null;
+    if (expEl) expEl.value = '';
+    setPickerNewSourceType('local');
+    setPickerNewPackagingType('loose');
+    const hintEl = document.getElementById('ip-new-hint');
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    if (hintEl) {
+      hintEl.textContent = isIn
+        ? 'Creates a unique product + opening batch automatically when you save this Purchase (Input).'
+        : 'Creates a unique product in Stock (qty 0) when you save this Sale (Output).';
+    }
+    form.classList.remove('hidden');
+    setTimeout(() => (nameEl?.value ? purEl : nameEl)?.focus(), 40);
+  }
+  function closeNewItemInPicker() {
+    document.getElementById('item-picker-new-form')?.classList.add('hidden');
+  }
+  function submitNewItemInPicker(e: Event) {
+    e.preventDefault();
+    const name = String((document.getElementById('ip-new-name') as HTMLInputElement | null)?.value || '').trim();
+    const sourceType: SourceType = (document.getElementById('ip-new-source-type') as HTMLInputElement | null)?.value === 'company' ? 'company' : 'local';
+    const manufacturer = sourceType === 'company'
+      ? String((document.getElementById('ip-new-manufacturer') as HTMLInputElement | null)?.value || '').trim()
+      : '';
+    if (sourceType === 'company' && !manufacturer) {
+      showToast('Enter manufacturing company / brand name', 'error');
+      return;
+    }
+    const packagingType: PackagingType = (document.getElementById('ip-new-packaging-type') as HTMLInputElement | null)?.value === 'packaged' ? 'packaged' : 'loose';
+    const category = String((document.getElementById('ip-new-cat') as HTMLSelectElement | null)?.value || state.categories[0] || 'General').trim() || 'General';
+    const baseUnit = String((document.getElementById('ip-new-unit') as HTMLSelectElement | null)?.value || 'pcs').trim() || 'pcs';
+    const packSize = packagingType === 'packaged' ? Math.max(0.001, parseFloat((document.getElementById('ip-new-pack-size') as HTMLInputElement | null)?.value || '1') || 1) : 1;
+    const packUnit = packagingType === 'packaged' ? (String((document.getElementById('ip-new-pack-unit') as HTMLSelectElement | null)?.value || 'packet').trim() || 'packet') : null;
+    const purchaseRate = Math.max(0, parseFloat((document.getElementById('ip-new-purchase-price') as HTMLInputElement | null)?.value || '0') || 0);
+    const sellRaw = String((document.getElementById('ip-new-price') as HTMLInputElement | null)?.value || '').trim();
+    const sellingRate = sellRaw !== '' ? Math.max(0, parseFloat(sellRaw) || 0) : purchaseRate;
+    const qty = parseFloat((document.getElementById('ip-new-qty') as HTMLInputElement | null)?.value || '0') || 0;
+    const expiryDate = String((document.getElementById('ip-new-expiry') as HTMLInputElement | null)?.value || '').trim();
+    if (!name) { showToast('Enter an item name', 'error'); return; }
+    if (qty <= 0) { showToast('Enter a quantity greater than 0', 'error'); return; }
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    const activeRate = isIn ? purchaseRate : sellingRate;
+    const displayUnit = packagingType === 'packaged' && packUnit ? packUnit : baseUnit;
+
+    const existingProd = findMatchingProduct(state.products, {
+      name, sourceType, manufacturer, packagingType, baseUnit, packSize, packUnit,
+    });
+    if (existingProd) {
+      const inTx = txItems.find(it => it.itemId === existingProd.id);
+      if (inTx) { inTx.qty = Number(inTx.qty || 0) + qty; inTx.price = activeRate; inTx.purchaseRate = purchaseRate; inTx.sellingRate = sellingRate; inTx.expiryDate = expiryDate; }
+      else txItems.push({ itemId: existingProd.id, itemName: existingProd.name, unit: existingProd.unit, price: activeRate, purchaseRate, sellingRate, expiryDate, qty });
+      showToast(`Matched existing "${existingProd.name}" (${existingProd.sku}) — batch will be added`);
+    } else {
+      txItems.push({
+        itemId: '',
+        itemName: name,
+        category,
+        unit: displayUnit,
+        baseUnit,
+        sourceType,
+        manufacturer,
+        packagingType,
+        packSize,
+        packUnit,
+        purchaseRate,
+        sellingRate,
+        price: activeRate,
+        qty,
+        expiryDate,
+        isNew: true,
+      });
+      showToast(`New item "${name}" added to entry`);
+    }
+    closeNewItemInPicker();
+    renderTxItems();
+    syncTxAmount();
+    closeModal('item-picker-modal');
+  }
   function setItemPickerCategory(cat: string) { itemPickerCategory = cat; renderItemPicker(); }
   function renderItemPicker() {
     const cats = ['All', ...state.categories];
     const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
     document.getElementById('item-picker-cats').innerHTML = cats.map(c => `<button type="button" onclick="setItemPickerCategory(${jsArg(c)})" class="px-3 py-1 rounded-full text-[11px] font-bold shrink-0 transition cursor-pointer ${itemPickerCategory === c ? 'bg-emerald-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">${escapeHtml(c)}</button>`).join('');
-    const q = document.getElementById('item-picker-search').value.toLowerCase();
-    const items = state.products.filter(p => itemPickerCategory === 'All' || p.category === itemPickerCategory).filter(p => !q || p.name.toLowerCase().includes(q));
-    document.getElementById('item-picker-list').innerHTML = items.length ? items.map(p => `
-            <button type="button" onclick="selectPickerItem('${p.id}')" class="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-left flex items-center justify-between transition">
-              <div><p class="text-sm font-bold">${escapeHtml(p.name)}</p><p class="text-[10px] text-slate-500">${escapeHtml(p.category)} • Stock: ${p.qty} ${escapeHtml(p.unit)}</p></div>
-              <span class="text-xs font-extrabold text-emerald-600">${formatINR(p.price)}</span>
-            </button>`).join('') : `<p class="text-center text-xs text-slate-400 py-6">No matching items</p>`;
+    const rawQ = String((document.getElementById('item-picker-search') as HTMLInputElement).value || '').trim();
+    const q = rawQ.toLowerCase();
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    const items = (state.products as ProductRecord[])
+      .filter(p => p.isActive !== false)
+      .filter(p => itemPickerCategory === 'All' || p.category === itemPickerCategory)
+      .filter(p => !q || `${p.name} ${p.manufacturer || ''} ${p.sku || ''} ${p.barcode || ''} ${formatPackSummary(p)}`.toLowerCase().includes(q));
+    const exactExists = q && state.products.some((p: any) => String(p?.name || '').trim().toLowerCase() === q);
+    const addNewBtn = rawQ && !exactExists
+      ? `<button type="button" onclick="openNewItemInPicker(${jsArg(rawQ)})" class="w-full p-3 rounded-2xl border border-dashed border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 text-left flex items-center justify-between gap-2 transition cursor-pointer">
+           <span class="min-w-0">
+             <span class="block text-sm font-bold text-emerald-700 dark:text-emerald-300 truncate">+ Add &ldquo;${escapeHtml(rawQ)}&rdquo; as new item</span>
+             <span class="block text-[10px] text-emerald-600/80 dark:text-emerald-400/80">Set loose/packaged, company/local, pack size &amp; rates</span>
+           </span>
+           <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-600 text-white shrink-0">NEW</span>
+         </button>`
+      : '';
+    document.getElementById('item-picker-list').innerHTML =
+      addNewBtn +
+      (items.length ? items.map(p => {
+        const displayRate = isIn ? (p.purchaseRate || p.avgPurchaseRate || p.sellingRate) : p.sellingRate;
+        const srcBadge = p.sourceType === 'company' ? p.manufacturer : 'Local';
+        return `
+            <button type="button" onclick="selectPickerItem('${p.id}')" class="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-left flex items-center justify-between gap-2 transition cursor-pointer">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <p class="text-sm font-bold truncate">${escapeHtml(p.name)}</p>
+                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(formatPackSummary(p))}</span>
+                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcBadge)}</span>
+                </div>
+                <p class="text-[10px] text-slate-500 mt-0.5">${escapeHtml(p.sku)} • ${escapeHtml(p.category)} • Stock: ${p.qty} ${escapeHtml(p.unit)} • P: ${formatINR(p.avgPurchaseRate || p.purchaseRate)} / S: ${formatINR(p.sellingRate)}</p>
+              </div>
+              <span class="text-xs font-extrabold ${isIn ? 'text-emerald-600' : 'text-indigo-600'} shrink-0">${formatINR(displayRate)}</span>
+            </button>`;
+      }).join('') : (addNewBtn ? '' : `<p class="text-center text-xs text-slate-400 py-6">No matching items. Tap <b>+ New Item</b> above to add one.</p>`));
   }
   function selectPickerItem(id) {
-    const p = state.products.find(x => x.id === id);
+    const p: ProductRecord | undefined = state.products.find(x => x.id === id);
     if (!p) return;
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    const activeRate = isIn ? (Number(p.purchaseRate || p.avgPurchaseRate || p.sellingRate) || 0) : (Number(p.sellingRate || p.price) || 0);
     const existing = txItems.find(it => it.itemId === p.id);
     if (existing) {
       existing.qty = Number(existing.qty || 0) + 1;
     } else {
-      txItems.push({ itemId: p.id, itemName: p.name, unit: p.unit || 'pc', price: Number(p.price) || 0, qty: 1 });
+      txItems.push({
+        itemId: p.id,
+        itemName: p.name,
+        unit: p.unit || 'pcs',
+        baseUnit: p.baseUnit,
+        sourceType: p.sourceType,
+        manufacturer: p.manufacturer,
+        packagingType: p.packagingType,
+        packSize: p.packSize,
+        packUnit: p.packUnit,
+        purchaseRate: p.purchaseRate,
+        sellingRate: p.sellingRate,
+        mrp: p.mrp,
+        price: activeRate,
+        qty: 1,
+      });
     }
     renderTxItems();
     recalcTxAmountFromItem();
@@ -1546,39 +1934,242 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         return `<button type="button" onclick="setStockCategory(${jsArg(c)})" class="px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition cursor-pointer ${active ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'}">${escapeHtml(c)}</button>`;
       }).join('') +
       `<button type="button" onclick="openCategoryModal()" aria-label="Manage categories" title="Add, edit, or delete categories" class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 border border-dashed border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 transition cursor-pointer"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg><span>Manage</span></button>`;
-    const list = state.products.filter(p => activeStockCategory === 'All' || p.category === activeStockCategory);
+    const list = (state.products as ProductRecord[])
+      .filter(p => p.isActive !== false)
+      .filter(p => activeStockCategory === 'All' || p.category === activeStockCategory);
     const grid = document.getElementById('stock-grid'); if (!grid) return;
     if (!list.length) { grid.innerHTML = `<div class="col-span-full p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No products in this category. Tap <b>+</b> to add one.</div>`; return; }
-    grid.innerHTML = list.map(p => `
+    grid.innerHTML = list.map(p => {
+      const activeBatches = (p.batches || []).filter(b => b.status === 'active' && Number(b.remainingQty) > 0.0005).length;
+      const isLow = Number(p.qty) <= Number(p.reorderLevel ?? 5);
+      const srcLabel = p.sourceType === 'company' ? p.manufacturer : 'Local';
+      return `
         <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3 flex flex-col justify-between">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(p.category)}</span>${Number(p.qty) <= 5 ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/50 text-rose-600">Low Stock</span>` : ''}</div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(p.category)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300">${escapeHtml(formatPackSummary(p))}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcLabel)}</span>
+                ${isLow ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/50 text-rose-600">Low Stock</span>` : ''}
+              </div>
               <h3 class="text-sm font-extrabold mt-1.5 truncate">${escapeHtml(p.name)}</h3>
+              <p class="text-[10px] font-mono text-slate-400 truncate">${escapeHtml(p.sku)}${p.barcode ? ` • ${escapeHtml(p.barcode)}` : ''}${activeBatches > 0 ? ` • ${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'}` : ''}</p>
             </div>
-            <button type="button" onclick="openProductModal('${p.id}')" title="Edit product" aria-label="Edit product" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
+            <button type="button" onclick="openProductModal('${p.id}')" title="Edit product" aria-label="Edit product" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition cursor-pointer"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <div class="p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"><p class="text-[9px] font-bold text-emerald-700 dark:text-emerald-400">Purchase</p><p class="text-xs font-extrabold truncate">${formatINR(p.avgPurchaseRate || p.purchaseRate)}</p></div>
+            <div class="p-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30"><p class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">Selling</p><p class="text-xs font-extrabold truncate">${formatINR(p.sellingRate)}</p></div>
+            <div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800/70"><p class="text-[9px] font-bold text-slate-500">Available</p><p class="text-xs font-extrabold truncate">${p.qty} <span class="text-[9px] font-semibold text-slate-500">${escapeHtml(p.unit)}</span></p></div>
+          </div>
+          <div class="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 px-0.5">
+            <span>Stock value: <b class="text-slate-700 dark:text-slate-200">${formatINR(p.stockValue)}</b></span>
+            ${p.mrp > 0 ? `<span>MRP: <b>${formatINR(p.mrp)}</b></span>` : ''}
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <div class="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30"><p class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">Selling Rate</p><p class="text-sm font-extrabold">${formatINR(p.price)}<span class="text-[10px] font-semibold text-slate-500">/${escapeHtml(p.unit)}</span></p></div>
-            <div class="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"><p class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">Available</p><p class="text-sm font-extrabold">${p.qty} <span class="text-[10px] font-semibold text-slate-500">${escapeHtml(p.unit)}</span></p></div>
+            <button type="button" onclick="openRateModal('${p.id}')" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition cursor-pointer">Rate</button>
+            <button type="button" onclick="openStockLedgerModal('${p.id}')" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition cursor-pointer">Batches &amp; Ledger</button>
           </div>
-          <div class="grid grid-cols-2 gap-2">
-            <button type="button" onclick="openRateModal('${p.id}')" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition">Rate</button>
-            <button type="button" onclick="openStockLedgerModal('${p.id}')" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition">Ledger</button>
-          </div>
-        </div>`).join('');
+        </div>`;
+    }).join('');
   }
 
+  function setProductSourceType(src: SourceType) {
+    const next: SourceType = src === 'company' ? 'company' : 'local';
+    (document.getElementById('prod-source-type') as HTMLInputElement).value = next;
+    const localBtn = document.getElementById('prod-src-local');
+    const compBtn = document.getElementById('prod-src-company');
+    if (localBtn) localBtn.className = `py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${next === 'local' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
+    if (compBtn) compBtn.className = `py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${next === 'company' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
+    const wrap = document.getElementById('prod-manufacturer-wrap');
+    const input = document.getElementById('prod-manufacturer') as HTMLInputElement | null;
+    if (wrap) wrap.classList.toggle('hidden', next !== 'company');
+    if (input) input.required = next === 'company';
+  }
+  function setProductPackagingType(pkg: PackagingType) {
+    const next: PackagingType = pkg === 'packaged' ? 'packaged' : 'loose';
+    (document.getElementById('prod-packaging-type') as HTMLInputElement).value = next;
+    const looseBtn = document.getElementById('prod-pkg-loose');
+    const pkgBtn = document.getElementById('prod-pkg-packaged');
+    if (looseBtn) looseBtn.className = `py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${next === 'loose' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
+    if (pkgBtn) pkgBtn.className = `py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${next === 'packaged' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
+    document.getElementById('prod-pack-wrap')?.classList.toggle('hidden', next !== 'packaged');
+  }
+  function openBarcodeScanner(target = 'product') {
+    window.dispatchEvent(new CustomEvent(BARCODE_OPEN_EVENT, { detail: { target } }));
+  }
+  function handleBarcodeScanned(raw: string, target: string) {
+    const code = String(raw || '').trim();
+    if (!code) return;
+    if (target === 'product') {
+      const barcodeInput = document.getElementById('prod-barcode') as HTMLInputElement | null;
+      if (barcodeInput) barcodeInput.value = code;
+      const editId = String((document.getElementById('prod-edit-id') as HTMLInputElement | null)?.value || '').trim();
+      const existing = (state.products as ProductRecord[]).find(
+        p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase() && p.id !== editId,
+      );
+      if (existing) {
+        showToast(`Barcode already linked to "${existing.name}" (${existing.sku})`, 'error');
+      } else {
+        showToast(`Barcode scanned: ${code}`);
+      }
+      return;
+    }
+    if (target === 'picker') {
+      const searchEl = document.getElementById('item-picker-search') as HTMLInputElement | null;
+      if (searchEl) searchEl.value = code;
+      renderItemPicker();
+    }
+  }
   function openProductModal(editId = '') {
+    syncManufacturerDatalist();
     const catOptions = state.categories.length ? state.categories : ['General'];
-    const catSel = document.getElementById('prod-cat'); catSel.innerHTML = catOptions.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
-    const wrap = document.getElementById('prod-price-qty-wrap'); const priceInput = document.getElementById('prod-price'); const qtyInput = document.getElementById('prod-qty');
-    document.getElementById('prod-edit-id').value = editId;
-    if (editId) { const p = state.products.find(x => x.id === editId); if (!p) return; document.getElementById('prod-modal-title').textContent = 'Edit Product'; document.getElementById('prod-name').value = p.name; catSel.value = p.category; document.getElementById('prod-unit').value = p.unit; wrap.classList.add('hidden'); priceInput.required = false; qtyInput.required = false; }
-    else { document.getElementById('prod-modal-title').textContent = 'Add Product'; document.getElementById('prod-name').value = ''; priceInput.value = ''; qtyInput.value = ''; wrap.classList.remove('hidden'); priceInput.required = true; qtyInput.required = true; }
+    const catSel = document.getElementById('prod-cat') as HTMLSelectElement;
+    catSel.innerHTML = catOptions.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    const wrap = document.getElementById('prod-price-qty-wrap');
+    const priceInput = document.getElementById('prod-price') as HTMLInputElement;
+    const qtyInput = document.getElementById('prod-qty') as HTMLInputElement;
+    const purInput = document.getElementById('prod-purchase-price') as HTMLInputElement;
+    const setVal = (id: string, v: string) => { const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null; if (el) el.value = v; };
+    setVal('prod-edit-id', editId);
+    if (editId) {
+      const p: ProductRecord | undefined = state.products.find(x => x.id === editId);
+      if (!p) return;
+      document.getElementById('prod-modal-title')!.textContent = 'Edit Product';
+      setVal('prod-name', p.name);
+      setVal('prod-manufacturer', p.manufacturer || '');
+      setVal('prod-cat', p.category);
+      setVal('prod-unit', p.baseUnit || p.unit || 'pcs');
+      setVal('prod-pack-size', String(p.packSize || 1));
+      setVal('prod-pack-unit', p.packUnit || 'packet');
+      setVal('prod-mrp', p.mrp > 0 ? String(p.mrp) : '');
+      setVal('prod-sku', p.sku || '');
+      setVal('prod-barcode', p.barcode || '');
+      setVal('prod-hsn', p.hsnCode || '');
+      setVal('prod-tax-rate', p.taxRate > 0 ? String(p.taxRate) : '');
+      setVal('prod-reorder', String(p.reorderLevel ?? 5));
+      setProductSourceType(p.sourceType);
+      setProductPackagingType(p.packagingType);
+      wrap?.classList.add('hidden');
+      priceInput.required = false;
+      qtyInput.required = false;
+    } else {
+      document.getElementById('prod-modal-title')!.textContent = 'Add Product';
+      setVal('prod-name', '');
+      setVal('prod-manufacturer', '');
+      setVal('prod-unit', 'pcs');
+      setVal('prod-pack-size', '1');
+      setVal('prod-pack-unit', 'pouch');
+      setVal('prod-mrp', '');
+      setVal('prod-sku', '');
+      setVal('prod-barcode', '');
+      setVal('prod-hsn', '');
+      setVal('prod-tax-rate', '');
+      setVal('prod-reorder', '5');
+      if (purInput) purInput.value = '';
+      priceInput.value = '';
+      qtyInput.value = '';
+      setVal('prod-expiry', '');
+      setProductSourceType('local');
+      setProductPackagingType('loose');
+      wrap?.classList.remove('hidden');
+      priceInput.required = true;
+      qtyInput.required = true;
+    }
     openModal('product-modal');
   }
-  function submitProduct(e) { e.preventDefault(); const editId = document.getElementById('prod-edit-id').value; const name = document.getElementById('prod-name').value.trim(); const category = document.getElementById('prod-cat').value; const unit = document.getElementById('prod-unit').value; if (editId) { const p = state.products.find(x => x.id === editId); if (p) { p.name = name; p.category = category; p.unit = unit; } showToast('Product updated'); } else { const price = parseFloat(document.getElementById('prod-price').value) || 0; const qty = parseFloat(document.getElementById('prod-qty').value) || 0; state.products.unshift({ id: uid(), name, category, unit, price, qty, rateHistory: [{ price, date: todayISO() }], stockHistory: qty > 0 ? [{ type: 'in', qty, note: 'Opening stock', date: todayISO() }] : [] }); showToast('Product added'); } saveState(); closeModal('product-modal'); renderStock(); }
+  function submitProduct(e) {
+    e.preventDefault();
+    const val = (id: string) => String((document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value || '').trim();
+    const editId = val('prod-edit-id');
+    const name = val('prod-name');
+    const sourceType: SourceType = val('prod-source-type') === 'company' ? 'company' : 'local';
+    const manufacturer = sourceType === 'company' ? val('prod-manufacturer') : '';
+    if (sourceType === 'company' && !manufacturer) { showToast('Enter manufacturing company / brand name', 'error'); return; }
+    const packagingType: PackagingType = val('prod-packaging-type') === 'packaged' ? 'packaged' : 'loose';
+    const category = val('prod-cat') || state.categories[0] || 'General';
+    const baseUnit = val('prod-unit') || 'pcs';
+    const packSize = packagingType === 'packaged' ? Math.max(0.001, parseFloat(val('prod-pack-size')) || 1) : 1;
+    const packUnit = packagingType === 'packaged' ? (val('prod-pack-unit') || 'packet') : null;
+    const mrp = Math.max(0, parseFloat(val('prod-mrp')) || 0);
+    const sku = val('prod-sku');
+    const barcode = val('prod-barcode');
+    const hsnCode = val('prod-hsn');
+    const taxRate = Math.max(0, parseFloat(val('prod-tax-rate')) || 0);
+    const reorderLevel = Math.max(0, parseFloat(val('prod-reorder')) || 0);
+
+    if (editId) {
+      const p: ProductRecord | undefined = state.products.find(x => x.id === editId);
+      if (p) {
+        p.name = name;
+        p.sourceType = sourceType;
+        p.manufacturer = manufacturer;
+        p.packagingType = packagingType;
+        p.category = category;
+        p.baseUnit = baseUnit;
+        p.packSize = packSize;
+        p.packUnit = packUnit;
+        p.mrp = mrp;
+        if (sku) p.sku = sku;
+        p.barcode = barcode;
+        p.hsnCode = hsnCode;
+        p.taxRate = taxRate;
+        p.reorderLevel = reorderLevel;
+        p.updatedAt = new Date().toISOString();
+        recomputeProductAggregates(p);
+      }
+      showToast('Product updated');
+    } else {
+      const dup = findMatchingProduct(state.products, { name, sku, barcode, sourceType, manufacturer, packagingType, baseUnit, packSize, packUnit });
+      if (dup) {
+        showToast(`Product already exists (${dup.name} • ${dup.sku}). Use Purchase to add stock.`, 'error');
+        return;
+      }
+      const purchaseRate = Math.max(0, parseFloat(val('prod-purchase-price')) || 0);
+      const sellingRate = Math.max(0, parseFloat(val('prod-price')) || 0);
+      const qty = Math.max(0, parseFloat(val('prod-qty')) || 0);
+      const expiryDate = val('prod-expiry');
+      const created = normalizeProduct({
+        id: uid(),
+        name,
+        sku,
+        barcode,
+        sourceType,
+        manufacturer,
+        packagingType,
+        category,
+        baseUnit,
+        packSize,
+        packUnit,
+        mrp,
+        hsnCode,
+        taxRate,
+        reorderLevel,
+        purchaseRate,
+        sellingRate,
+        qty: 0,
+        batches: [],
+        rateHistory: sellingRate > 0 ? [{ price: sellingRate, purchaseRate, date: todayISO() }] : [],
+        stockHistory: [],
+      }, state.products);
+      if (qty > 0) {
+        addProductBatch(created, {
+          purchaseDate: todayISO(),
+          expiryDate,
+          batchCode: 'OPENING',
+          purchaseRate,
+          sellingRate,
+          mrp,
+          qty,
+          notes: 'Opening stock',
+        });
+      }
+      state.products.unshift(created);
+      showToast(`Product added (${created.sku})`);
+    }
+    saveState(); closeModal('product-modal'); renderStock();
+  }
   function renderCategoryManageList() {
     const listEl = document.getElementById('cat-manage-list');
     if (!listEl) return;
@@ -1668,11 +2259,77 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (oldName) deleteCategory(oldName);
   }
   function openRateModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentRateProdId = id; document.getElementById('rate-prod-name').textContent = p.name; document.getElementById('rate-new-input').value = p.price; const hist = p.rateHistory || []; document.getElementById('rate-history-list').innerHTML = hist.length ? hist.map((r, i) => `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between text-xs"><span class="font-bold">${formatINR(r.price)}</span><span class="text-slate-500">${escapeHtml(r.date)}${i === 0 ? ' • Current' : ''}</span></div>`).join('') : `<p class="text-xs text-slate-400">No rate history yet.</p>`; openModal('rate-modal'); }
-  function saveNewRate(e) { e.preventDefault(); const p = state.products.find(x => x.id === currentRateProdId); if (!p) return; const newRate = parseFloat(document.getElementById('rate-new-input').value) || 0; p.price = newRate; p.rateHistory = p.rateHistory || []; p.rateHistory.unshift({ price: newRate, date: todayISO() }); saveState(); renderStock(); openRateModal(p.id); showToast('Selling rate updated'); }
-  function openStockLedgerModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentLedgerProdId = id; const hist = p.stockHistory || []; const totalIn = hist.filter(h => h.type === 'in').reduce((s, h) => s + Number(h.qty), 0); const totalOut = hist.filter(h => h.type === 'out').reduce((s, h) => s + Number(h.qty), 0); const totalAdj = hist.filter(h => h.type === 'adjusted').length; document.getElementById('sl-prod-name').textContent = p.name; document.getElementById('sl-prod-meta').textContent = `${p.category} • Unit: ${p.unit}`; document.getElementById('sl-in').textContent = totalIn; document.getElementById('sl-out').textContent = totalOut; document.getElementById('sl-adj').textContent = totalAdj; document.getElementById('sl-cur').textContent = p.qty; document.getElementById('sl-history-list').innerHTML = hist.length ? hist.map(h => { const badge = h.type === 'in' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : h.type === 'out' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'; const label = h.type === 'adjusted' ? `Adjusted (${h.from} → ${h.to})` : `${h.type.toUpperCase()} (${h.qty})`; return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-xs"><div class="min-w-0"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badge}">${label}</span><p class="text-[11px] text-slate-500 mt-1 truncate">${escapeHtml(h.note || '—')}</p></div><span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(h.date)}</span></div>`; }).join('') : `<p class="text-center text-xs text-slate-400 py-4">No movements yet.</p>`; openModal('stock-ledger-modal'); }
+  function saveNewRate(e) { e.preventDefault(); const p: ProductRecord | undefined = state.products.find(x => x.id === currentRateProdId); if (!p) return; const newRate = Math.max(0, parseFloat((document.getElementById('rate-new-input') as HTMLInputElement).value) || 0); p.sellingRate = newRate; p.price = newRate; p.updatedAt = new Date().toISOString(); p.rateHistory = p.rateHistory || []; p.rateHistory.unshift({ price: newRate, purchaseRate: p.avgPurchaseRate || p.purchaseRate || 0, date: todayISO() }); saveState(); renderStock(); openRateModal(p.id); showToast('Selling rate updated'); }
+  function openStockLedgerModal(id) {
+    const p: ProductRecord | undefined = state.products.find(x => x.id === id);
+    if (!p) return;
+    currentLedgerProdId = id;
+    const hist = p.stockHistory || [];
+    const totalIn = hist.filter(h => h.type === 'in').reduce((s, h) => s + Number(h.qty), 0);
+    const totalOut = hist.filter(h => h.type === 'out').reduce((s, h) => s + Number(h.qty), 0);
+    const totalAdj = hist.filter(h => h.type === 'adjusted').length;
+    document.getElementById('sl-prod-name')!.textContent = p.name;
+    document.getElementById('sl-prod-meta')!.textContent = `${p.sku} • ${formatPackSummary(p)} • ${p.sourceType === 'company' ? p.manufacturer : 'Local'}`;
+    document.getElementById('sl-in')!.textContent = String(Math.round(totalIn * 1000) / 1000);
+    document.getElementById('sl-out')!.textContent = String(Math.round(totalOut * 1000) / 1000);
+    document.getElementById('sl-adj')!.textContent = String(totalAdj);
+    document.getElementById('sl-cur')!.textContent = `${p.qty} ${p.unit}`;
+    const batchesEl = document.getElementById('sl-batches-list');
+    if (batchesEl) {
+      const batches = Array.isArray(p.batches) ? p.batches : [];
+      batchesEl.innerHTML = batches.length
+        ? batches.map(b => {
+            const active = b.status === 'active' && Number(b.remainingQty) > 0.0005;
+            return `<div class="p-2.5 rounded-xl border ${active ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'} flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="font-mono font-extrabold text-[11px]">${escapeHtml(b.batchCode)}</span>
+                  <span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase ${active ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}">${escapeHtml(b.status)}</span>
+                </div>
+                <p class="text-[10px] text-slate-500 mt-0.5">${escapeHtml(b.purchaseDate)}${b.expiryDate ? ` • Exp ${escapeHtml(b.expiryDate)}` : ''} • Buy ${formatINR(b.purchaseRate)} • Sell ${formatINR(b.sellingRate)}</p>
+              </div>
+              <div class="text-right shrink-0">
+                <p class="text-xs font-extrabold">${b.remainingQty}<span class="text-[10px] font-semibold text-slate-400">/${b.purchasedQty}</span></p>
+                <p class="text-[9px] text-slate-400">${escapeHtml(p.unit)}</p>
+              </div>
+            </div>`;
+          }).join('')
+        : `<p class="text-center text-xs text-slate-400 py-3">No batches yet.</p>`;
+    }
+    document.getElementById('sl-history-list')!.innerHTML = hist.length ? hist.map(h => {
+      const badge = h.type === 'in' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : h.type === 'out' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300';
+      const label = h.type === 'adjusted' ? `Adjusted (${h.from} → ${h.to})` : `${h.type.toUpperCase()} (${h.qty})`;
+      return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-xs"><div class="min-w-0"><div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badge}">${label}</span>${h.batchCode ? `<span class="font-mono text-[9px] text-slate-400">${escapeHtml(h.batchCode)}</span>` : ''}</div><p class="text-[11px] text-slate-500 mt-1 truncate">${escapeHtml(h.note || '—')}</p></div><span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(h.date)}</span></div>`;
+    }).join('') : `<p class="text-center text-xs text-slate-400 py-4">No movements yet.</p>`;
+    openModal('stock-ledger-modal');
+  }
   function openAdjustStockModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentAdjustProdId = id; document.getElementById('adj-cur-qty').textContent = `${p.qty} ${p.unit}`; document.getElementById('adj-new-qty').value = p.qty; document.getElementById('adj-note').value = ''; updateAdjDiff(); openModal('adjust-stock-modal'); }
-  function updateAdjDiff() { const p = state.products.find(x => x.id === currentAdjustProdId); if (!p) return; const next = parseFloat(document.getElementById('adj-new-qty').value) || 0; const diff = next - Number(p.qty); document.getElementById('adj-diff-text').textContent = `Difference: ${diff >= 0 ? '+' : ''}${diff} ${p.unit}`; }
-  function submitAdjustStock(e) { e.preventDefault(); const p = state.products.find(x => x.id === currentAdjustProdId); if (!p) return; const oldQty = Number(p.qty); const newQty = parseFloat(document.getElementById('adj-new-qty').value) || 0; p.qty = newQty; p.stockHistory = p.stockHistory || []; p.stockHistory.unshift({ type: 'adjusted', qty: newQty - oldQty, from: oldQty, to: newQty, note: document.getElementById('adj-note').value.trim() || 'Physical stock settled', date: todayISO() }); saveState(); closeModal('adjust-stock-modal'); renderStock(); openStockLedgerModal(p.id); showToast('Stock settled!'); }
+  function updateAdjDiff() { const p = state.products.find(x => x.id === currentAdjustProdId); if (!p) return; const next = parseFloat(document.getElementById('adj-new-qty').value) || 0; const diff = Math.round((next - Number(p.qty)) * 1000) / 1000; document.getElementById('adj-diff-text').textContent = `Difference: ${diff >= 0 ? '+' : ''}${diff} ${p.unit}`; }
+  function submitAdjustStock(e) {
+    e.preventDefault();
+    const p: ProductRecord | undefined = state.products.find(x => x.id === currentAdjustProdId);
+    if (!p) return;
+    const oldQty = Number(p.qty);
+    const newQty = Math.max(0, Math.round((parseFloat((document.getElementById('adj-new-qty') as HTMLInputElement).value) || 0) * 1000) / 1000);
+    const diff = Math.round((newQty - oldQty) * 1000) / 1000;
+    const note = (document.getElementById('adj-note') as HTMLInputElement).value.trim() || 'Physical stock settled';
+    if (diff > 0.0005) {
+      addProductBatch(p, {
+        purchaseDate: todayISO(),
+        batchCode: `ADJ-${generateBatchCode(todayISO(), p.batches)}`,
+        purchaseRate: p.avgPurchaseRate || p.purchaseRate || 0,
+        sellingRate: p.sellingRate || p.price || 0,
+        qty: diff,
+        notes: note,
+      });
+    } else if (diff < -0.0005) {
+      applyBatchSale(p, Math.abs(diff), { date: todayISO(), party: note });
+    }
+    p.stockHistory = p.stockHistory || [];
+    p.stockHistory.unshift({ type: 'adjusted', qty: diff, from: oldQty, to: newQty, note, date: todayISO() });
+    recomputeProductAggregates(p);
+    saveState(); closeModal('adjust-stock-modal'); renderStock(); openStockLedgerModal(p.id); showToast('Stock settled!');
+  }
 
   function renderBusinessProfile() {
     const el = document.getElementById('business-profile-full');
@@ -2885,7 +3542,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
@@ -2910,6 +3567,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   const onInput = (e: Event) => runHandler(e.target as Element, 'data-oninput', e);
   const onChange = (e: Event) => runHandler(e.target as Element, 'data-onchange', e);
   const onFocusOut = (e: Event) => runHandler(e.target as Element, 'data-onblur', e);
+  const onBarcodeScannedEvent = (e: Event) => {
+    const detail = (e as CustomEvent)?.detail || {};
+    handleBarcodeScanned(String(detail.raw || ''), String(detail.target || 'product'));
+  };
+  window.addEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent);
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('input', onInput);
@@ -2971,6 +3633,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     updateSyncStatusUI(st.syncStatus);
     updateApprovalsBadge(st.approvals);
   });
-  return { getState: () => state, cleanup: () => { (window as any).__denapawnaInitialized = false; try { billQrCleanup?.(); } catch {} try { unsubStore(); } catch {} try { realtimeChannel?.unsubscribe?.(); } catch {} try { approvalsChannel?.unsubscribe?.(); } catch {} try { document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit); document.removeEventListener('input', onInput); document.removeEventListener('change', onChange); document.removeEventListener('focusout', onFocusOut); } catch {} } };
+  return { getState: () => state, cleanup: () => { (window as any).__denapawnaInitialized = false; try { billQrCleanup?.(); } catch {} try { unsubStore(); } catch {} try { realtimeChannel?.unsubscribe?.(); } catch {} try { approvalsChannel?.unsubscribe?.(); } catch {} try { document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit); document.removeEventListener('input', onInput); document.removeEventListener('change', onChange); document.removeEventListener('focusout', onFocusOut); window.removeEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent); } catch {} } };
 }
 

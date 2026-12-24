@@ -154,6 +154,14 @@ export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions):
   const dotColorCls = isMixed ? 'bg-teal-500' : (isIn ? 'bg-emerald-500' : 'bg-rose-500');
   const netLabel = netBalance > 0.004 ? 'Net Received' : (netBalance < -0.004 ? 'Net Given' : 'Net Settled');
 
+  const discAmt = Number(bill.discount?.amount || 0);
+  const rawSubtotal = bill.subtotal !== undefined && Number(bill.subtotal) > 0 ? Number(bill.subtotal) : (subtotal + discAmt);
+  const discountHtml = !isMixed && discAmt > 0
+    ? `<div class="flex justify-between text-amber-700 dark:text-amber-400 px-1">
+        <span>Discount${bill.discount?.type === 'percent' ? ` (${bill.discount.value}%)` : ''}</span>
+        <span class="font-semibold">-${formatINR(discAmt)}</span>
+      </div>`
+    : '';
   const totalsHtml = isMixed
     ? `<div class="order-1 sm:order-2 space-y-1.5">
         <div class="flex justify-between text-emerald-700 dark:text-emerald-400 px-1">
@@ -172,8 +180,9 @@ export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions):
     : `<div class="order-1 sm:order-2 space-y-1.5">
         <div class="flex justify-between text-slate-600 dark:text-slate-300 px-1">
           <span>Subtotal</span>
-          <span class="font-semibold">${formatINR(subtotal)}</span>
+          <span class="font-semibold">${formatINR(discAmt > 0 ? rawSubtotal : subtotal)}</span>
         </div>
+        ${discountHtml}
         ${taxHtml ? `<div class="px-1">${taxHtml}</div>` : ''}
         <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between gap-2 shadow-sm">
           <span class="text-[11px] font-extrabold uppercase tracking-wider">Grand Total</span>

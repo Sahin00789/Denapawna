@@ -7,16 +7,47 @@ interface QrScannerProps {
   title?: string;
   subtitle?: string;
   ariaLabel?: string;
+  mode?: 'qr' | 'barcode' | 'both';
 }
 
-/** Camera + image-upload QR scanner for bill or user verification. */
+const PRODUCT_BARCODE_FORMATS = [
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'code_128',
+  'code_39',
+  'code_93',
+  'itf',
+  'codabar',
+  'qr_code',
+];
+
+async function createBarcodeDetector(): Promise<any | null> {
+  const Ctor = (window as any).BarcodeDetector;
+  if (typeof Ctor !== 'function') return null;
+  try {
+    if (typeof Ctor.getSupportedFormats === 'function') {
+      const supported: string[] = await Ctor.getSupportedFormats();
+      const formats = PRODUCT_BARCODE_FORMATS.filter((f) => supported.includes(f));
+      if (formats.length > 0) return new Ctor({ formats });
+    }
+    return new Ctor();
+  } catch {
+    return null;
+  }
+}
+
+/** Camera + image-upload QR / Barcode scanner. */
 export default function QrScanner({
   onScan,
   onClose,
   title = 'Scan Bill QR',
   subtitle = 'Point at the QR code on your bill',
   ariaLabel = 'Scan bill QR code',
+  mode = 'qr',
 }: QrScannerProps) {
+  const wantsBarcode = mode === 'barcode' || mode === 'both';
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -68,6 +99,18 @@ export default function QrScanner({
         setError('');
         scanningRef.current = true;
 
+        const detector = wantsBarcode ? await createBarcodeDetector() : null;
+        let busyDetect = false;
+
+        const finishScan = (rawValue: string) => {
+          const trimmed = String(rawValue || '').trim();
+          if (!trimmed) return;
+          scanningRef.current = false;
+          stopCamera();
+          setReady(false);
+          onScanRef.current(trimmed);
+        };
+
         const tick = () => {
           if (!scanningRef.current) return;
           const v = videoRef.current;
@@ -76,6 +119,13 @@ export default function QrScanner({
             const vw = v.videoWidth;
             const vh = v.videoHeight;
             if (vw && vh) {
+              if (detector && !busyDetect) {
+                busyDetect = true;
+                detector.detect(v).then((codes: any[]) => {
+                  const hit = Array.isArray(codes) ? codes.find((c) => c?.rawValue) : null;
+                  if (hit?.rawValue && scanningRef.current) finishScan(hit.rawValue);
+                }).catch(() => {}).finally(() => { busyDetect = false; });
+              }
               const scale = Math.min(1, 640 / Math.max(vw, vh));
               canvas.width = Math.round(vw * scale);
               canvas.height = Math.round(vh * scale);
@@ -86,10 +136,7 @@ export default function QrScanner({
                   const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
                   const code = jsQR(image.data, image.width, image.height);
                   if (code?.data) {
-                    scanningRef.current = false;
-                    stopCamera();
-                    setReady(false);
-                    onScanRef.current(code.data.trim());
+                    finishScan(code.data);
                     return;
                   }
                 } catch {
@@ -106,15 +153,15 @@ export default function QrScanner({
         setReady(false);
         const name = String(err?.name || '');
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setError('Camera permission denied. Allow camera access or upload a QR image below.');
+          setError(`Camera permission denied. Allow camera access or upload a ${wantsBarcode ? 'barcode' : 'QR'} image below.`);
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setError('No camera found on this device. Upload a QR image below.');
+          setError(`No camera found on this device. Upload a ${wantsBarcode ? 'barcode' : 'QR'} image below.`);
         } else {
-          setError('Camera is unavailable here. Use HTTPS or upload a QR image below.');
+          setError(`Camera is unavailable here. Use HTTPS or upload a ${wantsBarcode ? 'barcode' : 'QR'} image below.`);
         }
       }
     },
-    [stopCamera]
+    [stopCamera, wantsBarcode]
   );
 
   useEffect(() => {
@@ -137,6 +184,22 @@ export default function QrScanner({
     setError('');
     try {
       const bitmap = await createImageBitmap(file);
+      if (wantsBarcode) {
+        const detector = await createBarcodeDetector();
+        if (detector) {
+          try {
+            const codes = await detector.detect(bitmap);
+            const hit = Array.isArray(codes) ? codes.find((c: any) => c?.rawValue) : null;
+            if (hit?.rawValue) {
+              bitmap.close?.();
+              onScanRef.current(String(hit.rawValue).trim());
+              return;
+            }
+          } catch {
+            // Fall through to jsQR fallback.
+          }
+        }
+      }
       const canvas = document.createElement('canvas');
       const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
       canvas.width = Math.round(bitmap.width * scale);
@@ -150,7 +213,7 @@ export default function QrScanner({
       if (code?.data) {
         onScanRef.current(code.data.trim());
       } else {
-        setError('No QR code found in that image. Try a clearer photo or use the camera.');
+        setError(`No ${wantsBarcode ? 'barcode or QR code' : 'QR code'} found in that image. Try a clearer photo or use the camera.`);
       }
     } catch {
       setError('Could not read that image. Try another QR image.');
@@ -181,7 +244,7 @@ export default function QrScanner({
         </div>
 
         <div className="p-4 space-y-3.5">
-          <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-slate-950 flex items-center justify-center">
+          <div className={`relative ${mode === 'barcode' ? 'aspect-[4/3]' : 'aspect-square'} w-full rounded-2xl overflow-hidden bg-slate-950 flex items-center justify-center`}>
             <video ref={videoRef} autoPlay playsInline muted className={`w-full h-full object-cover ${ready ? '' : 'opacity-0'}`} />
             {!ready && (
               <div className="absolute inset-0 flex items-center justify-center px-6 text-center">
@@ -217,7 +280,7 @@ export default function QrScanner({
               onClick={() => fileRef.current?.click()}
               className="flex-1 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition cursor-pointer"
             >
-              Upload QR Image
+              {wantsBarcode ? 'Upload Image' : 'Upload QR Image'}
             </button>
           </div>
           <input

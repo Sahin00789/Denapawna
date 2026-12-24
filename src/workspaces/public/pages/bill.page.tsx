@@ -157,19 +157,9 @@ export default function BillPage({ billId }: { billId: string }) {
               aria-label="Bill ID or verification link"
               className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none"
             />
-            <div className="flex gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => { setScanError(''); setScannerOpen(true); }}
-                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-4 py-2.5 text-sm font-bold text-emerald-700 transition"
-              >
-                <QrIcon />
-                Scan QR
-              </button>
-              <button type="submit" className="flex-1 sm:flex-none rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition">
-                Verify Bill
-              </button>
-            </div>
+            <button type="submit" className="shrink-0 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition">
+              Verify Bill
+            </button>
           </form>
           {scanError && (
             <p role="alert" className="px-3 text-xs font-semibold text-rose-600">{scanError}</p>

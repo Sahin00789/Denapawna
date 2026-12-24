@@ -7,49 +7,52 @@ const fadeUp = {
 
 export default function HomePage() {
   return (
-    <section className="flex-1 flex items-center justify-center px-6 py-16 sm:py-20 bg-gradient-to-b from-emerald-50/70 via-white to-slate-50">
+    <section className="flex-1 flex items-center justify-center px-4 py-10 sm:px-6 sm:py-20 bg-gradient-to-b from-emerald-50/70 via-white to-slate-50">
       <motion.div
-        className="max-w-3xl w-full text-center space-y-6"
+        className="max-w-3xl w-full text-center space-y-4 sm:space-y-6"
         initial="hidden"
         animate="show"
         transition={{ staggerChildren: 0.08 }}
       >
         <motion.div
           variants={fadeUp}
-          className="mx-auto w-full max-w-sm"
+          className="mx-auto w-full max-w-[240px] sm:max-w-sm"
         >
           <img src="/logo-banner.webp" alt="Denapawna" className="mx-auto h-auto w-full object-contain" />
         </motion.div>
         <motion.p
           variants={fadeUp}
-          className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700"
+          className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] sm:text-xs font-semibold text-emerald-700"
         >
           Digital khata for everyday business
         </motion.p>
         <motion.h1
           variants={fadeUp}
-          className="text-4xl sm:text-5xl font-extrabold tracking-tight text-slate-900"
+          className="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900"
         >
           Track udhaar, stock, and cash in one place
         </motion.h1>
         <motion.p
           variants={fadeUp}
-          className="text-slate-600 text-base sm:text-lg max-w-2xl mx-auto leading-7"
+          className="text-slate-600 text-sm sm:text-lg max-w-2xl mx-auto leading-6 sm:leading-7"
         >
           Denapawna helps shop owners and small businesses manage customer ledgers, inventory, and daily records with a simple, fast workflow.
         </motion.p>
-        <motion.div variants={fadeUp} className="flex items-center justify-center gap-3 pt-2">
-          <a href="/auth" className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-sm font-bold text-white shadow-sm transition-colors">
+        <motion.div
+          variants={fadeUp}
+          className="grid grid-cols-2 gap-2 max-w-sm mx-auto pt-1 sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-3 sm:max-w-none sm:pt-2"
+        >
+          <a href="/auth" className="px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors text-center">
             Get Started
           </a>
-          <a href="/dashboard" className="px-5 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-bold text-slate-700 shadow-sm transition-colors">
+          <a href="/dashboard" className="px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-bold text-slate-700 shadow-sm transition-colors text-center">
             Open Dashboard
           </a>
-          <a href="/bill" className="px-5 py-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-sm font-bold text-emerald-700 shadow-sm transition-colors">
+          <a href="/bill" className="col-span-2 px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs sm:text-sm font-bold text-emerald-700 shadow-sm transition-colors text-center">
             Verify a Bill
           </a>
         </motion.div>
-        <motion.div variants={fadeUp} className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-8 text-left">
+        <motion.div variants={fadeUp} className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 pt-5 sm:pt-8 text-left">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
               <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 14h6"/><path d="M9 10h6"/></svg>

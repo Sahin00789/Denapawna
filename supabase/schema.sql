@@ -155,3 +155,106 @@ create policy "Users manage own device sessions"
 -- the client's autoRefreshToken + keep-alive renews the session indefinitely on
 -- the bound device until sign-out or a password/security change.
 
+-- =====================================================================
+-- Phase 2: Globally unique product catalog, batch tracking & movements
+-- =====================================================================
+
+create table if not exists public.global_products (
+  id uuid primary key default gen_random_uuid(),
+  canonical_key text unique not null,
+  sku text unique,
+  barcode text unique,
+  name text not null,
+  source_type text not null default 'local' check (source_type in ('company', 'local')),
+  manufacturer text not null default '',
+  packaging_type text not null default 'loose' check (packaging_type in ('loose', 'packaged')),
+  category text not null default 'General',
+  base_unit text not null default 'pcs',
+  pack_size numeric not null default 1 check (pack_size > 0),
+  pack_unit text,
+  hsn_code text,
+  default_gst_rate numeric not null default 0,
+  created_by uuid references auth.users(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (source_type <> 'company' or length(trim(manufacturer)) > 0),
+  check (packaging_type <> 'loose' or pack_size = 1)
+);
+
+alter table public.global_products enable row level security;
+
+drop policy if exists "Allow reading global products" on public.global_products;
+create policy "Allow reading global products"
+  on public.global_products
+  for select
+  using (true);
+
+drop policy if exists "Allow authenticated users to insert global products" on public.global_products;
+create policy "Allow authenticated users to insert global products"
+  on public.global_products
+  for insert
+  to authenticated
+  with check (true);
+
+create index if not exists idx_global_products_name_lower
+  on public.global_products (lower(name));
+
+create table if not exists public.product_batches (
+  id text primary key,
+  product_id text not null,
+  global_product_id uuid references public.global_products(id),
+  batch_code text not null,
+  purchase_date date not null default current_date,
+  expiry_date date,
+  supplier_email text,
+  source_tx_id text,
+  purchase_rate numeric not null default 0 check (purchase_rate >= 0),
+  selling_rate numeric not null default 0 check (selling_rate >= 0),
+  mrp numeric,
+  purchased_qty numeric not null check (purchased_qty >= 0),
+  remaining_qty numeric not null check (remaining_qty >= 0),
+  status text not null default 'active'
+    check (status in ('active', 'depleted', 'expired', 'closed')),
+  notes text,
+  created_at timestamptz not null default now(),
+  unique (product_id, batch_code)
+);
+
+alter table public.product_batches enable row level security;
+
+drop policy if exists "Allow access to product batches" on public.product_batches;
+create policy "Allow access to product batches"
+  on public.product_batches
+  for all
+  using (true)
+  with check (true);
+
+create index if not exists idx_product_batches_fifo
+  on public.product_batches (product_id, status, purchase_date asc, created_at asc);
+
+create table if not exists public.stock_movements (
+  id text primary key,
+  product_id text not null,
+  batch_id text references public.product_batches(id),
+  tx_id text,
+  type text not null check (type in ('in', 'out', 'adjust', 'return_in', 'return_out')),
+  qty numeric not null,
+  unit_rate numeric not null default 0,
+  date date not null default current_date,
+  party text,
+  note text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.stock_movements enable row level security;
+
+drop policy if exists "Allow access to stock movements" on public.stock_movements;
+create policy "Allow access to stock movements"
+  on public.stock_movements
+  for all
+  using (true)
+  with check (true);
+
+create index if not exists idx_stock_movements_product
+  on public.stock_movements (product_id, date desc, created_at desc);
+

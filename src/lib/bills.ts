@@ -29,10 +29,18 @@ export interface BillTransactionLine {
   notes?: string;
 }
 
+export interface BillDiscount {
+  type: 'flat' | 'percent';
+  value: number;
+  amount: number;
+}
+
 export interface BillSnapshot {
   billId: string;
   type: 'in' | 'out';
   amount: number;
+  subtotal?: number;
+  discount?: BillDiscount;
   date: string;
   dateFrom?: string;
   dateTo?: string;
@@ -172,6 +180,10 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
     billId,
     type: tx?.type === 'in' ? 'in' : 'out',
     amount: Number(tx?.amount || 0),
+    ...(tx?.subtotal !== undefined ? { subtotal: Number(tx.subtotal || 0) } : {}),
+    ...(tx?.discount && Number(tx.discount.amount) > 0
+      ? { discount: { type: tx.discount.type === 'percent' ? 'percent' : 'flat', value: Number(tx.discount.value || 0), amount: Number(tx.discount.amount || 0) } }
+      : {}),
     date: String(tx?.date || ''),
     party: String(tx?.party || ''),
     partyEmail: tx?.partyEmail ? String(tx.partyEmail) : '',

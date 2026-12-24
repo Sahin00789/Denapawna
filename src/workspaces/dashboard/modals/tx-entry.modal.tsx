@@ -33,13 +33,27 @@ export default function TxEntryModal() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="tx-amount" className="block text-xs font-semibold text-slate-500 mb-1">Amount (₹)</label>
-                  <input id="tx-amount" type="number" step="0.01" min="0.01" required placeholder="0.00" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-                  <p id="tx-amount-hint" className="hidden text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1"></p>
+                  <label htmlFor="tx-amount" className="block text-xs font-semibold text-slate-500 mb-1">Amount (₹) <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">• Auto</span></label>
+                  <input id="tx-amount" type="number" step="0.01" min="0" readOnly disabled placeholder="0.00" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 cursor-not-allowed focus:outline-none" />
+                  <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-1">Add item(s) or payment(s) to calculate</p>
                 </div>
                 <div>
                   <label htmlFor="tx-date" className="block text-xs font-semibold text-slate-500 mb-1">Date</label>
                   <input id="tx-date" type="date" required className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="tx-discount-value" className="block text-xs font-semibold text-slate-500">Discount (Optional)</label>
+                  <div className="inline-flex rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-0.5">
+                    <button id="tx-disc-btn-flat" type="button" data-onclick="setTxDiscountType('flat')" className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-600 text-white transition cursor-pointer">₹</button>
+                    <button id="tx-disc-btn-pct" type="button" data-onclick="setTxDiscountType('percent')" className="px-2.5 py-0.5 rounded-md text-[10px] font-bold text-slate-500 transition cursor-pointer">%</button>
+                  </div>
+                </div>
+                <input id="tx-discount-type" type="hidden" defaultValue="flat" />
+                <div className="flex items-center gap-2">
+                  <input id="tx-discount-value" type="number" step="0.01" min="0" defaultValue="" data-oninput="syncTxAmount()" placeholder="0.00" className="flex-1 min-w-0 px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                  <span id="tx-discount-preview" className="text-[11px] font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">— ₹0</span>
                 </div>
               </div>
               <div className="space-y-1.5">

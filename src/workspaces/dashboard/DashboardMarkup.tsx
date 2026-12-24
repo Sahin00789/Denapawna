@@ -15,6 +15,7 @@ import BusinessWizardModal from './modals/business-wizard.modal';
 import TaxSetupModal from './modals/tax-setup.modal';
 import ObserverModal from './modals/observer.modal';
 import UserQrScannerModal from './modals/user-qr-scanner.modal';
+import BarcodeScannerModal from './modals/barcode-scanner.modal';
 import DueSettlementModal from './modals/due-settlement.modal';
 import ApprovalsModal from './modals/approvals.modal';
 import ToastModal from './modals/toast.modal';
@@ -38,6 +39,7 @@ export default function DashboardMarkup() {
       <TaxSetupModal />
       <ObserverModal />
       <UserQrScannerModal />
+      <BarcodeScannerModal />
       <DueSettlementModal />
       <ApprovalsModal />
       <ToastModal />
