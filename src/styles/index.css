@@ -1,0 +1,268 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html, body { background-color: #f1f5f9; color: #0f172a; scroll-behavior: smooth; }
+* { -webkit-tap-highlight-color: transparent; }
+body { margin: 0; }
+
+/* ---------------- KEYFRAMES ---------------- */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes modalPopIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes modalPopOut {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(10px) scale(0.95); }
+}
+
+@keyframes backdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes backdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes drawerIn {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes drawerOut {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+
+@keyframes viewEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideInRight {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes itemEnter {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes fabPopIn {
+  from { opacity: 0; transform: translateY(16px) scale(0.85); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes dropdownPop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes syncPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.35); }
+}
+
+/* ---------------- UTILITY CLASSES ---------------- */
+.fade-in {
+  animation: fadeIn 0.24s var(--ease-out-expo) both;
+}
+
+/* ---------------- VIEW TRANSITIONS ---------------- */
+.view-section:not(.hidden) {
+  animation: viewEnter 0.24s var(--ease-out-quint) both;
+}
+
+@media (max-width: 1023px) {
+  [data-secondary-view]:not(.hidden) {
+    animation: slideInRight 0.26s var(--ease-out-quint) both;
+  }
+}
+
+/* Hide main dashboard topbar whenever any SecondaryPageLayout view is visible */
+#app-shell:has([data-secondary-view]:not(.hidden)) #main-header {
+  display: none !important;
+}
+
+/* ---------------- MODALS (OPEN & CLOSE) ---------------- */
+[id$="-modal"]:not(.hidden) {
+  animation: backdropIn 0.18s ease-out both;
+}
+
+[id$="-modal"]:not(.hidden) > div {
+  animation: modalPopIn 0.26s var(--ease-out-expo) both;
+  will-change: transform, opacity;
+}
+
+[id$="-modal"].is-closing {
+  animation: backdropOut 0.16s ease-in forwards;
+  pointer-events: none;
+}
+
+[id$="-modal"].is-closing > div {
+  animation: modalPopOut 0.16s ease-in forwards;
+}
+
+/* ---------------- MOBILE DRAWER ---------------- */
+#nav-drawer:not(.hidden) > div:first-child {
+  animation: backdropIn 0.2s ease-out both;
+}
+
+#nav-drawer:not(.hidden) > aside {
+  animation: drawerIn 0.28s var(--ease-out-expo) both;
+  will-change: transform;
+}
+
+#nav-drawer.is-closing > div:first-child {
+  animation: backdropOut 0.18s ease-in forwards;
+}
+
+#nav-drawer.is-closing > aside {
+  animation: drawerOut 0.18s ease-in forwards;
+}
+
+#nav-drawer.is-closing {
+  pointer-events: none;
+}
+
+/* ---------------- STAGGERED LIST / GRID ENTRANCE ---------------- */
+#ledger-list > *,
+#stock-grid > *,
+#observers-list > *,
+#monitored-list > *,
+#buyers-list > *,
+#suppliers-list > *,
+#item-picker-list > * {
+  animation: itemEnter 0.24s var(--ease-out-quint) both;
+}
+
+#ledger-list > *:nth-child(2),
+#stock-grid > *:nth-child(2),
+#observers-list > *:nth-child(2),
+#monitored-list > *:nth-child(2),
+#buyers-list > *:nth-child(2),
+#suppliers-list > *:nth-child(2) { animation-delay: 28ms; }
+
+#ledger-list > *:nth-child(3),
+#stock-grid > *:nth-child(3),
+#observers-list > *:nth-child(3),
+#monitored-list > *:nth-child(3),
+#buyers-list > *:nth-child(3),
+#suppliers-list > *:nth-child(3) { animation-delay: 56ms; }
+
+#ledger-list > *:nth-child(4),
+#stock-grid > *:nth-child(4),
+#observers-list > *:nth-child(4),
+#monitored-list > *:nth-child(4),
+#buyers-list > *:nth-child(4),
+#suppliers-list > *:nth-child(4) { animation-delay: 84ms; }
+
+#ledger-list > *:nth-child(5),
+#stock-grid > *:nth-child(5),
+#observers-list > *:nth-child(5),
+#monitored-list > *:nth-child(5),
+#buyers-list > *:nth-child(5),
+#suppliers-list > *:nth-child(5) { animation-delay: 112ms; }
+
+#ledger-list > *:nth-child(n+6),
+#stock-grid > *:nth-child(n+6),
+#observers-list > *:nth-child(n+6),
+#monitored-list > *:nth-child(n+6),
+#buyers-list > *:nth-child(n+6),
+#suppliers-list > *:nth-child(n+6) { animation-delay: 140ms; }
+
+/* ---------------- TACTILE MICRO-INTERACTIONS ---------------- */
+button,
+[role="button"] {
+  transition: transform 0.14s var(--ease-out-expo), background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.18s ease, opacity 0.16s ease;
+}
+
+button:active:not(:disabled),
+[role="button"]:active:not(:disabled) {
+  transform: scale(0.965);
+}
+
+#ledger-list > div,
+#stock-grid > div {
+  transition: transform 0.18s var(--ease-out-expo), border-color 0.18s ease, box-shadow 0.2s ease;
+}
+
+@media (hover: hover) {
+  #ledger-list > div:hover,
+  #stock-grid > div:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -12px rgba(15, 23, 42, 0.16);
+  }
+}
+
+#ledger-list > div:active {
+  transform: scale(0.988);
+}
+
+/* ---------------- DROPDOWN & FAB ---------------- */
+#tx-party-results:not(.hidden) {
+  animation: dropdownPop 0.18s var(--ease-out-expo) both;
+  transform-origin: top center;
+}
+
+#fab-add:not(.hidden) {
+  animation: fabPopIn 0.28s var(--ease-out-expo) both;
+}
+
+@media (hover: hover) {
+  #fab-add:hover {
+    transform: translateY(-2px) scale(1.03);
+    box-shadow: 0 16px 32px -10px rgba(16, 185, 129, 0.45);
+  }
+  #fab-add.bg-rose-600:hover {
+    box-shadow: 0 16px 32px -10px rgba(225, 29, 72, 0.45);
+  }
+  #fab-add.bg-slate-900:hover {
+    box-shadow: 0 16px 32px -10px rgba(15, 23, 42, 0.45);
+  }
+}
+
+#fab-add:active {
+  transform: scale(0.94);
+}
+
+/* ---------------- SYNC DOT PULSE ---------------- */
+#sync-status-dot.bg-amber-400 {
+  animation: syncPulse 1.1s ease-in-out infinite;
+}
+
+/* ---------------- SCROLLBAR ---------------- */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* ---------------- PRINT ---------------- */
+@media print {
+  body * { visibility: hidden !important; }
+  #bill-print-area, #bill-print-area * { visibility: visible !important; }
+  #bill-print-area { position: fixed; inset: 0; padding: 20px; overflow: visible !important; background: #fff !important; color: #0f172a !important; box-shadow: none !important; border: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #bill-print-area .bill-sheet { box-shadow: none !important; }
+}
+
+/* ---------------- REDUCED MOTION ---------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,1925 @@
+import toast from 'react-hot-toast';
+import { useKhataStore } from '../../../store/useKhataStore';
+import { isSupabaseConfigured, isCloudTableMissing, isProfilesTableMissing, saveKhataStateToCloud, fetchKhataStateFromCloud, subscribeKhataStateRealtime, fetchRegisteredUsers, findRegisteredUserByEmail, fetchApprovalsFromCloud, subscribeApprovalsRealtime, supabase } from '../../../lib/supabase';
+import { ensureBillRecord, escapeHtml, formatINR, formatBillDate, getBillId, getBillUrl, getInvoiceNumber, verifyBillRecord } from '../../../lib/bills';
+import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
+import { mountBillQr } from '../../../lib/billQr';
+
+export function initDashboard(): { getState: () => any; cleanup: () => void } | undefined {
+  if ((window as any).__denapawnaInitialized) return;
+  (window as any).__denapawnaInitialized = true;
+
+  const STORAGE_KEY = 'denapawna_state_v2';
+  let state = null;
+  let cloudLoaded = false;
+  let currentView = 'ledger';
+  let ledgerTab = 'all';
+  let activeMonitoredKhataId: string | null = null;
+  let monitoredTab: 'all' | 'in' | 'out' = 'all';
+  let activePartyKey: Record<'buyers' | 'suppliers', string | null> = { buyers: null, suppliers: null };
+  let activeStockCategory = 'All';
+  let itemPickerCategory = 'All';
+  let currentDetailTxId = null;
+  let currentRateProdId = null;
+  let currentLedgerProdId = null;
+  let currentAdjustProdId = null;
+  let txItems: Array<{ itemId: string; itemName: string; unit: string; price: number; qty: number }> = [];
+  const PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque', 'Credit'];
+  let txModes: string[] = ['Cash'];
+  let txModeAmounts: Record<string, number> = {};
+  let registeredProfiles: Array<{ name: string; email: string; id?: string }> = [];
+  let cloudSaveTimer = null;
+  let lastSyncError = '';
+  let billQrCleanup: (() => void) | undefined;
+
+  const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
+  const nameFromEmail = (email) => {
+    const local = String(email || '').split('@')[0].split(/[._\-\d+]/)[0] || 'User';
+    return local.charAt(0).toUpperCase() + local.slice(1);
+  };
+  const todayISO = () => new Date().toISOString().slice(0, 10);
+
+  function emptyState() {
+    return {
+      theme: 'light',
+      loggedIn: false,
+      hasBusiness: false,
+      tax: { enabled: false, label: 'GST', rate: 18, mode: 'exclusive', number: '' },
+      user: { name: '', email: '', phone: '' },
+      business: { name: '', phone: '', address: '', inviteCode: '' },
+      categories: [],
+      contacts: [],
+      observers: [],
+      monitoredKhatas: [],
+      activeDevices: [],
+      products: [],
+      transactions: []
+    };
+  }
+
+  function normalizeState(raw: any) {
+    const base = emptyState();
+    const s = raw && typeof raw === 'object' ? { ...base, ...raw } : base;
+    s.user = { ...base.user, ...(s.user || {}) };
+    s.business = { ...base.business, ...(s.business || {}) };
+    s.tax = { ...base.tax, ...(s.tax || {}) };
+    if (!Array.isArray(s.categories)) s.categories = [];
+    if (!Array.isArray(s.contacts)) s.contacts = [];
+    if (!Array.isArray(s.observers)) s.observers = [];
+    if (!Array.isArray(s.monitoredKhatas)) s.monitoredKhatas = [];
+    if (!Array.isArray(s.activeDevices)) s.activeDevices = [];
+    if (!Array.isArray(s.products)) s.products = [];
+    if (!Array.isArray(s.transactions)) s.transactions = [];
+    if (s.user.email && !s.user.name) s.user.name = nameFromEmail(s.user.email);
+    return s;
+  }
+
+  function loadState() {
+    // Clear legacy seeded dummy cache so app starts strictly from DB data.
+    try { localStorage.removeItem('denapawna_state_v1'); } catch {}
+    if (isSupabaseConfigured()) {
+      state = emptyState();
+    } else {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        state = raw ? normalizeState(JSON.parse(raw)) : emptyState();
+      } catch {
+        state = emptyState();
+      }
+    }
+    useKhataStore.getState().setKhataState({ ...state });
+  }
+
+  function scheduleCloudSave() {
+    if (!isSupabaseConfigured() || isCloudTableMissing() || !cloudLoaded) return;
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = setTimeout(async () => {
+      try {
+        useKhataStore.getState().setSyncStatus('syncing');
+        await saveKhataStateToCloud(state);
+        if (isCloudTableMissing()) {
+          useKhataStore.getState().setSyncStatus('idle');
+          updateSyncStatusUI('idle');
+          return;
+        }
+        useKhataStore.getState().markSynced();
+        lastSyncError = '';
+      }
+      catch (err) {
+        const msg = String(err?.message || err || 'Unknown error');
+        useKhataStore.getState().setSyncStatus('error');
+        updateSyncStatusUI('error');
+        if (msg !== lastSyncError) { lastSyncError = msg; console.warn('Supabase sync failed:', msg); showToast(`Sync error: ${msg}`, 'error'); }
+      }
+    }, 1200);
+  }
+
+  async function tryCloudLoad(showMsg = false) {
+    if (!isSupabaseConfigured() || isCloudTableMissing()) { cloudLoaded = true; updateSyncStatusUI('idle'); return; }
+    try {
+      useKhataStore.getState().setSyncStatus('syncing');
+      updateSyncStatusUI('syncing');
+      const cloud = await fetchKhataStateFromCloud();
+      if (isCloudTableMissing()) {
+        cloudLoaded = true;
+        useKhataStore.getState().setSyncStatus('idle');
+        updateSyncStatusUI('idle');
+        if (showMsg) showToast('Cloud table not set up yet (run supabase/schema.sql)', 'error');
+        return;
+      }
+      if (cloud && typeof cloud === 'object') {
+        const prevUser = state.user;
+        const prevLoggedIn = state.loggedIn;
+        state = normalizeState(cloud);
+        if (prevLoggedIn && prevUser?.email) {
+          state.loggedIn = true;
+          state.user = { ...state.user, email: prevUser.email, name: prevUser.name || state.user.name };
+        }
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+        useKhataStore.getState().setKhataState({ ...state });
+        applyTheme(); renderAll(); if (state.loggedIn) enterApp(false);
+        if (showMsg) showToast('Synced from Supabase');
+      } else if (showMsg) {
+        showToast('No cloud data found yet');
+      }
+      cloudLoaded = true;
+      useKhataStore.getState().markSynced();
+      lastSyncError = '';
+      updateSyncStatusUI('synced');
+    } catch (err) {
+      cloudLoaded = true;
+      const msg = String(err?.message || err || 'Unknown error');
+      useKhataStore.getState().setSyncStatus('error'); updateSyncStatusUI('error');
+      lastSyncError = msg;
+      console.warn('Supabase load failed:', msg);
+      if (showMsg) showToast(`Sync error: ${msg}`, 'error');
+    }
+  }
+
+  async function syncNowFromCloud() { await tryCloudLoad(true); }
+
+  function startRealtimeSync() {
+    if (!isSupabaseConfigured()) return null;
+    return subscribeKhataStateRealtime((cloud) => {
+      if (!cloud || typeof cloud !== 'object') return;
+      const incomingUpdated = cloud.updatedAt || cloud.updated_at;
+      const localUpdated = state?.updatedAt;
+      if (incomingUpdated && localUpdated && incomingUpdated === localUpdated) return;
+      const prevUser = state.user;
+      const prevLoggedIn = state.loggedIn;
+      state = normalizeState(cloud);
+      if (prevLoggedIn && prevUser?.email) {
+        state.loggedIn = true;
+        state.user = { ...state.user, email: prevUser.email, name: prevUser.name || state.user.name };
+      }
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+      useKhataStore.getState().setKhataState({ ...state });
+      applyTheme(); renderAll(); if (state.loggedIn) enterApp(false);
+    });
+  }
+
+  function updateSyncStatusUI(status) {
+    const dot = document.getElementById('sync-status-dot');
+    const text = document.getElementById('sync-status-text');
+    if (!dot || !text) return;
+    const map = {
+      idle: ['bg-slate-400', isSupabaseConfigured() && !isCloudTableMissing() ? 'Cloud ready' : 'Local'],
+      syncing: ['bg-amber-400', 'Syncing...'],
+      synced: ['bg-emerald-500', 'Synced'],
+      error: ['bg-rose-500', 'Sync error'],
+    };
+    const [cls, label] = map[status] || map.idle;
+    dot.className = `w-1.5 h-1.5 rounded-full ${cls}`;
+    text.textContent = label;
+  }
+
+  function saveState() {
+    const dev = getCurrentDeviceInfo();
+    if (!Array.isArray(state.activeDevices)) state.activeDevices = [];
+    const devIdx = state.activeDevices.findIndex((d) => d && d.id === dev.id);
+    if (devIdx >= 0) state.activeDevices[devIdx] = dev;
+    else state.activeDevices.unshift(dev);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    useKhataStore.getState().setKhataState({ ...state });
+    scheduleCloudSave();
+    updateSyncStatusUI(isSupabaseConfigured() && !isCloudTableMissing() ? 'syncing' : 'idle');
+  }
+
+  function showToast(msg, type = 'success') {
+    try { if (type === 'error') toast.error(msg); else toast(msg, { icon: type === 'success' ? '✅' : 'ℹ️' }); }
+    catch { const el = document.getElementById('toast'); if (!el) return; el.textContent = msg; el.classList.remove('hidden'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.add('hidden'), 2600); }
+  }
+
+  const modalCloseTimers = new Map<string, number>();
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = modalCloseTimers.get(id);
+    if (prev) { clearTimeout(prev); modalCloseTimers.delete(id); }
+    el.classList.remove('hidden', 'is-closing');
+    el.classList.add('flex');
+  }
+  function closeModal(id) {
+    const el = document.getElementById(id);
+    if (!el || el.classList.contains('hidden')) return;
+    el.classList.add('is-closing');
+    const prev = modalCloseTimers.get(id);
+    if (prev) clearTimeout(prev);
+    const timer = window.setTimeout(() => {
+      el.classList.add('hidden');
+      el.classList.remove('flex', 'is-closing');
+      modalCloseTimers.delete(id);
+    }, 160);
+    modalCloseTimers.set(id, timer);
+  }
+  let drawerCloseTimer: number | null = null;
+  function openDrawer() {
+    const drawer = document.getElementById('nav-drawer');
+    if (!drawer) return;
+    if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null; }
+    drawer.classList.remove('hidden', 'is-closing');
+  }
+  function closeDrawer() {
+    const drawer = document.getElementById('nav-drawer');
+    if (!drawer || drawer.classList.contains('hidden')) return;
+    drawer.classList.add('is-closing');
+    if (drawerCloseTimer) clearTimeout(drawerCloseTimer);
+    drawerCloseTimer = window.setTimeout(() => {
+      drawer.classList.add('hidden');
+      drawer.classList.remove('is-closing');
+      drawerCloseTimer = null;
+    }, 180);
+  }
+  function applyTheme() { state.theme = 'light'; document.documentElement.classList.remove('dark'); }
+  function toggleTheme() { applyTheme(); saveState(); }
+
+  // AUTH
+  async function signInWithGoogle() {
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: `${window.location.origin}/dashboard`,
+            queryParams: { access_type: 'offline', prompt: 'consent' },
+          }
+        });
+        if (error) throw error;
+        return; // browser redirects to Google/Supabase
+      } catch (err) {
+        console.warn('Supabase Google auth failed:', err?.message || err);
+        showToast('Google sign-in failed. Check OAuth configuration.', 'error');
+      }
+    }
+    showToast('Google sign-in unavailable. Check Supabase configuration.', 'error');
+  }
+
+  async function syncSupabaseSession() {
+    if (!isSupabaseConfigured() || !supabase) return;
+    try {
+      const { data } = await supabase.auth.getSession();
+      const session = data?.session;
+      if (session?.user) {
+        state.loggedIn = true;
+        state.user.email = session.user.email || state.user.email;
+        state.user.name = session.user.user_metadata?.full_name || session.user.user_metadata?.name || state.user.name || nameFromEmail(state.user.email);
+        useKhataStore.getState().setKhataState({ ...state });
+        renderAll();
+      }
+      supabase.auth.onAuthStateChange((_event, newSession) => {
+        if (newSession?.user) {
+          state.loggedIn = true;
+          state.user.email = newSession.user.email || state.user.email;
+          state.user.name = newSession.user.user_metadata?.full_name || newSession.user.user_metadata?.name || state.user.name || nameFromEmail(state.user.email);
+          useKhataStore.getState().setKhataState({ ...state });
+          renderAll();
+        }
+      });
+    } catch (err) {
+      console.warn('Supabase session check failed:', err?.message || err);
+    }
+  }
+  async function logoutUser() {
+    closeDrawer();
+    if (isSupabaseConfigured() && supabase) {
+      try { await supabase.auth.signOut(); } catch (e) { console.warn('Supabase signOut failed:', e); }
+    }
+    state.loggedIn = false;
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    showToast('Logged out');
+    window.history.replaceState({}, document.title, '/auth');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
+  function enterApp(showMsg = false) {
+    document.getElementById('auth-screen')?.classList.add('hidden');
+    const shell = document.getElementById('app-shell');
+    if (shell) { shell.classList.remove('hidden'); shell.classList.add('flex'); }
+    renderAll();
+    if (showMsg) showToast('Welcome back');
+  }
+
+  // NAV
+  const SECONDARY_VIEWS = new Set(['observers', 'business', 'stock', 'analytics', 'monitored', 'profile', 'buyers', 'suppliers']);
+  function switchView(view) {
+    if (view === 'buyers' || view === 'suppliers') activePartyKey[view] = null;
+    currentView = view;
+    document.querySelectorAll('.view-section').forEach(s => s.classList.add('hidden'));
+    const target = document.getElementById('view-' + view);
+    if (target) target.classList.remove('hidden');
+    const mainHeader = document.getElementById('main-header');
+    if (mainHeader) {
+      const isSecondary = SECONDARY_VIEWS.has(view);
+      mainHeader.classList.toggle('hidden', isSecondary);
+      mainHeader.classList.toggle('flex', !isSecondary);
+    }
+    document.getElementById('fab-add')?.classList.toggle('hidden', view !== 'ledger' || ledgerTab === 'all');
+    renderAll();
+  }
+  function openStockViewFromDrawer() { if (!state.hasBusiness) return; closeDrawer(); switchView('stock'); }
+  function setLedgerTab(tab) {
+    if (!state.hasBusiness && tab !== 'in') {
+      if (tab === 'out') {
+        showToast('Set up a business to unlock Output entries');
+        openBusinessWizard();
+      }
+      ledgerTab = 'in';
+      renderAll();
+      return;
+    }
+    ledgerTab = tab;
+    renderAll();
+  }
+
+  // BUSINESS & TAX
+  function openBusinessWizard(step = 1) { closeDrawer(); showBusinessWizardStep(step === 2 ? 2 : 1); document.getElementById('bw-name').value = state.business.name || ''; document.getElementById('bw-phone').value = state.business.phone || ''; document.getElementById('bw-address').value = state.business.address || ''; openModal('business-wizard-modal'); }
+  function showBusinessWizardStep(step) { document.getElementById('bw-step-1').classList.toggle('hidden', step !== 1); document.getElementById('bw-step-2').classList.toggle('hidden', step !== 2); }
+  function setNoBusinessMode() { state.hasBusiness = false; if (ledgerTab === 'out') ledgerTab = 'in'; if (currentView === 'stock') currentView = 'ledger'; saveState(); closeModal('business-wizard-modal'); renderAll(); showToast('Personal mode active. Output & Stock locked.'); }
+  function completeBusinessWizard(e) { e.preventDefault(); state.business.name = document.getElementById('bw-name').value.trim(); state.business.phone = document.getElementById('bw-phone').value.trim(); state.business.address = document.getElementById('bw-address').value.trim(); if (!state.business.inviteCode) state.business.inviteCode = 'DP-' + Math.floor(1000 + Math.random() * 9000); state.hasBusiness = true; saveState(); closeModal('business-wizard-modal'); renderAll(); showToast('Business enabled! Output & Stock unlocked.'); }
+  function openTaxSetupModal() { closeDrawer(); const t = state.tax; document.getElementById('tax-enabled').checked = !!t.enabled; document.getElementById('tax-label').value = t.label || 'GST'; document.getElementById('tax-rate').value = t.rate ?? 18; document.getElementById('tax-mode').value = t.mode || 'exclusive'; document.getElementById('tax-number').value = t.number || ''; toggleTaxFields(); openModal('tax-setup-modal'); }
+  function toggleTaxFields() { const enabled = document.getElementById('tax-enabled').checked; const wrap = document.getElementById('tax-fields-wrap'); wrap.classList.toggle('opacity-50', !enabled); wrap.classList.toggle('pointer-events-none', !enabled); }
+  function saveTaxSetup(e) { e.preventDefault(); state.tax = { enabled: document.getElementById('tax-enabled').checked, label: document.getElementById('tax-label').value.trim() || 'GST', rate: parseFloat(document.getElementById('tax-rate').value) || 0, mode: document.getElementById('tax-mode').value || 'exclusive', number: document.getElementById('tax-number').value.trim().toUpperCase() }; saveState(); closeModal('tax-setup-modal'); renderAll(); showToast(state.tax.enabled ? `${state.tax.label} (${state.tax.rate}%) enabled!` : 'Tax disabled'); }
+
+  function renderDashboardSnapshot() {
+    const today = todayISO();
+    const todayIn = state.transactions.filter(t => t.type === 'in' && t.date === today).reduce((s,t)=>s+Number(t.amount||0),0);
+    const todayOut = state.transactions.filter(t => t.type === 'out' && t.date === today).reduce((s,t)=>s+Number(t.amount||0),0);
+    const lowStock = state.products.filter(p => Number(p.qty) <= 5).length;
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    set('snapshot-date', `Today • ${today}`);
+    set('snap-today-in', formatINR(todayIn));
+    set('snap-today-out', formatINR(todayOut));
+    set('snap-low-stock', String(lowStock));
+    set('snap-total-entries', String(state.transactions.length));
+  }
+
+  const setTextAll = (id: string, attr: string, value: string) => {
+    const byId = document.getElementById(id); if (byId) byId.textContent = value;
+    document.querySelectorAll(`[${attr}]`).forEach((el) => { (el as HTMLElement).textContent = value; });
+  };
+  const toggleHiddenAll = (id: string, attr: string, hidden: boolean) => {
+    const byId = document.getElementById(id); if (byId) byId.classList.toggle('hidden', hidden);
+    document.querySelectorAll(`[${attr}]`).forEach((el) => { (el as HTMLElement).classList.toggle('hidden', hidden); });
+  };
+
+  function renderAll() {
+    if (!state.hasBusiness && ledgerTab !== 'in') ledgerTab = 'in';
+    const bizName = String(state.business?.name || '').trim();
+    const khataName = bizName || (state.hasBusiness ? 'Denapawna' : 'Personal Khata');
+    const headerTitle = document.getElementById('header-title');
+    if (headerTitle) headerTitle.textContent = bizName || 'Denapawna';
+    const ownerName = String(state.business?.ownerName || state.user?.name || '').trim();
+    const headerSub = document.getElementById('header-subtitle');
+    if (headerSub) headerSub.textContent = `${state.hasBusiness ? 'Business Khata' : 'Personal Khata'}${ownerName ? ` • ${ownerName}` : ''}`;
+    setTextAll('drawer-user-email', 'data-drawer-user-email', state.user.email);
+    setTextAll('drawer-user-name', 'data-drawer-user-name', state.user.name);
+    setTextAll('drawer-business-name', 'data-drawer-business-name', khataName);
+    setTextAll('drawer-business-meta', 'data-drawer-business-meta', state.hasBusiness ? (state.business.address || state.business.phone || 'Business Profile') : 'Personal mode');
+    setTextAll('drawer-business-status', 'data-drawer-business-status', state.hasBusiness ? 'Active' : 'Personal');
+    const tabGrid = document.querySelector('#io-tab-nav > div');
+    if (tabGrid) {
+      tabGrid.className = `grid ${state.hasBusiness ? 'grid-cols-3' : 'grid-cols-1'} gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80`;
+    }
+    const tabAll = document.getElementById('tab-all-btn');
+    const tabIn = document.getElementById('tab-in-btn');
+    const tabOut = document.getElementById('tab-out-btn');
+    if (tabAll) tabAll.className = `${state.hasBusiness ? 'flex' : 'hidden'} py-2 rounded-xl text-xs font-bold transition items-center justify-center gap-1.5 cursor-pointer ${ledgerTab === 'all' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`;
+    if (tabIn) tabIn.className = `flex py-2 rounded-xl text-xs font-bold transition items-center justify-center gap-1.5 cursor-pointer ${ledgerTab === 'in' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
+    if (tabOut) tabOut.className = `${state.hasBusiness ? 'flex' : 'hidden'} py-2 rounded-xl text-xs font-bold transition items-center justify-center gap-1.5 cursor-pointer ${ledgerTab === 'out' ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500'}`;
+    document.querySelectorAll('[data-io-tab]').forEach((el) => {
+      const btn = el as HTMLElement;
+      const tab = btn.getAttribute('data-io-tab');
+      if (!state.hasBusiness && tab !== 'in') {
+        btn.className = 'hidden';
+        return;
+      }
+      const active = currentView === 'ledger' && ledgerTab === tab;
+      const activeCls = tab === 'in'
+        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+        : tab === 'out'
+          ? 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+          : 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white';
+      btn.className = `drawer-btn w-full flex items-center ${tab === 'out' ? 'justify-between' : ''} gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition ${active ? activeCls : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`;
+    });
+    toggleHiddenAll('drawer-stock-lock', 'data-drawer-stock-lock', state.hasBusiness);
+    document.querySelectorAll('[data-view="stock"]').forEach((el) => {
+      const btn = el as HTMLButtonElement;
+      btn.disabled = !state.hasBusiness;
+      btn.setAttribute('aria-disabled', String(!state.hasBusiness));
+      btn.classList.toggle('opacity-50', !state.hasBusiness);
+      btn.classList.toggle('cursor-not-allowed', !state.hasBusiness);
+      btn.classList.toggle('hover:bg-slate-100', state.hasBusiness);
+      btn.classList.toggle('dark:hover:bg-slate-800', state.hasBusiness);
+      btn.title = state.hasBusiness ? '' : 'Set up a business profile to unlock Stock & Inventory';
+    });
+    toggleHiddenAll('sidenav-out-lock', 'data-sidenav-out-lock', state.hasBusiness);
+    const outLock = document.getElementById('out-tab-lock'); if (outLock) outLock.classList.toggle('hidden', state.hasBusiness);
+    setTextAll('drawer-biz-pill', 'data-drawer-biz-pill', state.hasBusiness ? 'Active' : 'Off');
+    const syncPillClass = (enabled: boolean) => `px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${enabled ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`;
+    const taxPill = document.getElementById('drawer-tax-pill'); if (taxPill) { taxPill.textContent = state.tax.enabled ? `${state.tax.label} ${state.tax.rate}%` : 'Off'; taxPill.className = syncPillClass(state.tax.enabled); }
+    document.querySelectorAll('[data-drawer-tax-pill]').forEach((el) => { (el as HTMLElement).textContent = state.tax.enabled ? `${state.tax.label} ${state.tax.rate}%` : 'Off'; (el as HTMLElement).className = syncPillClass(state.tax.enabled); });
+    const fabLabel = document.getElementById('fab-label'); if (fabLabel) fabLabel.textContent = ledgerTab === 'in' ? 'Add Input' : 'Add Output';
+    const fabBtn = document.getElementById('fab-add');
+    if (fabBtn) {
+      const fabColor = ledgerTab === 'out'
+        ? 'bg-rose-600 hover:bg-rose-700'
+        : 'bg-emerald-600 hover:bg-emerald-700';
+      const hideFab = currentView !== 'ledger' || ledgerTab === 'all';
+      fabBtn.className = `${hideFab ? 'hidden' : 'flex'} fixed bottom-5 right-5 z-20 px-4 h-12 rounded-2xl ${fabColor} text-white font-bold text-sm shadow-xl items-center gap-2 transition cursor-pointer`;
+    }
+    const today = todayISO();
+    const todayIn = state.transactions.filter(t => t.type === 'in' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const todayOut = state.transactions.filter(t => t.type === 'out' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const kIn = document.getElementById('kpi-in'); if (kIn) kIn.textContent = formatINR(todayIn);
+    const kOut = document.getElementById('kpi-out'); if (kOut) kOut.textContent = formatINR(todayOut);
+    const kNet = document.getElementById('kpi-net'); if (kNet) kNet.textContent = formatINR(todayIn - todayOut);
+    renderLedger(); renderStock(); renderBusinessProfile(); renderUserProfile(); renderObservers(); renderMonitoredKhatas(); renderParties('buyers'); renderParties('suppliers'); renderDashboardSnapshot();
+  }
+
+  function formatTxParticulars(t: any): string {
+    if (Array.isArray(t?.items) && t.items.length > 0) {
+      return t.items.map((it: any) => `${it.itemName} (${it.qty})`).join(', ');
+    }
+    if (t?.itemName) return `${t.itemName} (${t.itemQty ?? 0})`;
+    return '';
+  }
+
+  function renderLedger() {
+    const searchEl = document.getElementById('ledger-search') as HTMLInputElement | null;
+    const q = ((searchEl && searchEl.value) || '').toLowerCase();
+    const container = document.getElementById('ledger-list'); if (!container) return;
+
+    // Compute chronological running balance across all transactions (newest entries sit at lower indices).
+    const indexed = state.transactions.map((tx, idx) => ({ tx, idx }));
+    indexed.sort((a, b) => {
+      const da = String(a.tx.date || '');
+      const db = String(b.tx.date || '');
+      if (da !== db) return da.localeCompare(db);
+      return b.idx - a.idx;
+    });
+    let running = 0;
+    const withBal = indexed.map(({ tx }) => {
+      const amt = Number(tx.amount || 0);
+      running += tx.type === 'in' ? amt : -amt;
+      return { tx, runningBalance: running };
+    });
+    withBal.reverse();
+
+    const list = withBal.filter(({ tx }) => {
+      if (ledgerTab !== 'all' && tx.type !== ledgerTab) return false;
+      if (!q) return true;
+      const part = formatTxParticulars(tx);
+      return `${tx.party || ''} ${part} ${tx.notes || ''} ${tx.mode || ''} ${tx.date || ''}`.toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      const label = ledgerTab === 'in' ? 'input ' : ledgerTab === 'out' ? 'output ' : '';
+      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No ${label}entries yet. Tap <b>+</b> to add one.</div>`;
+      return;
+    }
+    container.innerHTML = list.map(({ tx: t, runningBalance }) => {
+      const part = formatTxParticulars(t);
+      const isIn = t.type === 'in';
+      const showAllMeta = ledgerTab === 'all';
+      return `
+        <div onclick="openTxDetailModal('${t.id}')" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 min-w-0">
+              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
+              <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
+            </div>
+            <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+          </div>
+          <div class="text-right shrink-0">
+            <p class="whitespace-nowrap text-sm font-extrabold ${isIn ? 'text-emerald-600' : 'text-rose-600'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</p>
+            ${showAllMeta ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  function renderTxItems() {
+    const container = document.getElementById('tx-items-list');
+    if (!container) return;
+    if (!txItems.length) {
+      container.innerHTML = `<button type="button" onclick="openItemPickerModal()" class="w-full px-3 py-2.5 text-left text-xs font-semibold text-slate-400 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 hover:text-emerald-600 transition cursor-pointer">+ Select stock items (optional)</button>`;
+      return;
+    }
+    container.innerHTML = txItems.map((it, idx) => `
+      <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center gap-2">
+        <div class="min-w-0 flex-1">
+          <p class="text-xs font-bold truncate">${escapeHtml(it.itemName)}</p>
+          <p class="text-[10px] text-slate-500">${formatINR(it.price)}/${escapeHtml(it.unit || 'pc')}</p>
+        </div>
+        <input type="number" step="0.01" min="0.01" value="${it.qty}" oninput="updateTxItemQty(${idx}, this.value)" aria-label="Quantity" class="w-16 px-2 py-1 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <span id="tx-item-sub-${idx}" class="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap w-16 text-right">${formatINR(it.price * it.qty)}</span>
+        <button type="button" onclick="removeTxItem(${idx})" aria-label="Remove item" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
+      </div>`).join('');
+  }
+  function updateTxItemQty(idx: number, val: string) {
+    const it = txItems[idx];
+    if (!it) return;
+    const qty = parseFloat(val) || 0;
+    it.qty = qty;
+    const subEl = document.getElementById(`tx-item-sub-${idx}`);
+    if (subEl) subEl.textContent = formatINR(it.price * qty);
+    recalcTxAmountFromItem();
+  }
+  function removeTxItem(idx: number) {
+    txItems.splice(idx, 1);
+    renderTxItems();
+    if (txItems.length > 0) recalcTxAmountFromItem();
+    else (document.getElementById('tx-amount') as HTMLInputElement).value = '';
+  }
+
+  // USER PICKER (REGISTERED + NON-REGISTERED)
+  const isValidEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || ''));
+  const GMAIL_DOMAIN = '@gmail.com';
+  const parseGmailLocalPart = (raw: string): { ok: boolean; local: string; email: string; error?: string } => {
+    let v = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+    if (!v) return { ok: false, local: '', email: '', error: 'Enter a Gmail username' };
+    if (v.includes('@')) {
+      if (!v.endsWith(GMAIL_DOMAIN)) {
+        return { ok: false, local: '', email: '', error: 'Only @gmail.com addresses are allowed' };
+      }
+      v = v.slice(0, -GMAIL_DOMAIN.length);
+    }
+    if (!v || v.includes('@') || v.includes('..') || v.startsWith('.') || v.endsWith('.') || !/^[a-z0-9._+-]+$/.test(v)) {
+      return { ok: false, local: '', email: '', error: 'Enter a valid Gmail username' };
+    }
+    return { ok: true, local: v, email: `${v}${GMAIL_DOMAIN}` };
+  };
+  const stripPastedGmailSuffix = (el: HTMLInputElement | null) => {
+    if (!el) return;
+    const raw = el.value;
+    const trimmed = raw.trim().toLowerCase().replace(/\s+/g, '');
+    if (trimmed.endsWith(GMAIL_DOMAIN) && trimmed.length > GMAIL_DOMAIN.length) {
+      el.value = trimmed.slice(0, -GMAIL_DOMAIN.length);
+    }
+  };
+  function upsertContact(name: string, email: string) {
+    const e = String(email || '').trim().toLowerCase();
+    if (!isValidEmail(e)) return;
+    if (!Array.isArray(state.contacts)) state.contacts = [];
+    const n = String(name || '').trim() || nameFromEmail(e);
+    state.contacts = state.contacts.filter(c => String(c?.email || '').trim().toLowerCase() !== e);
+    state.contacts.unshift({ name: n, email: e, createdAt: todayISO() });
+  }
+  const getSelfEmail = () => String(state.user?.email || '').trim().toLowerCase();
+  const isSelfEmail = (email: string) => {
+    const selfEmail = getSelfEmail();
+    return Boolean(selfEmail && String(email || '').trim().toLowerCase() === selfEmail);
+  };
+  function getRegisteredUserMap(): Map<string, { name: string; email: string }> {
+    const map = new Map<string, { name: string; email: string }>();
+    registeredProfiles.forEach(u => {
+      const e = String(u.email || '').trim().toLowerCase();
+      if (e) map.set(e, { name: String(u.name || nameFromEmail(e)), email: e });
+    });
+    const selfEmail = getSelfEmail();
+    if (selfEmail && !map.has(selfEmail)) {
+      map.set(selfEmail, { name: String(state.user?.name || nameFromEmail(selfEmail)), email: selfEmail });
+    }
+    return map;
+  }
+  function refreshRegisteredProfiles() {
+    if (!isSupabaseConfigured() || isProfilesTableMissing()) return;
+    fetchRegisteredUsers().then(list => {
+      registeredProfiles = (Array.isArray(list) ? list : [])
+        .map(u => ({ id: u.id, name: String(u.name || nameFromEmail(u.email)), email: String(u.email || '').trim().toLowerCase() }))
+        .filter(u => u.email);
+    }).catch(err => console.warn('Registered users load failed:', err));
+  }
+  function renderEmailLookupStatus(statusEl: HTMLElement | null, kind: 'hidden' | 'loading' | 'registered' | 'unregistered' | 'error', text = '') {
+    if (!statusEl) return;
+    if (kind === 'hidden') {
+      statusEl.className = 'hidden';
+      statusEl.innerHTML = '';
+      return;
+    }
+    if (kind === 'loading') {
+      statusEl.className = 'flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-50 dark:bg-slate-800/70 text-slate-500 border border-slate-200 dark:border-slate-700';
+      statusEl.textContent = 'Checking user...';
+      return;
+    }
+    if (kind === 'error') {
+      statusEl.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800';
+      statusEl.textContent = text;
+      return;
+    }
+    if (kind === 'registered') {
+      statusEl.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800';
+      statusEl.innerHTML = `
+        <span class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(text)}</span>
+        <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 shrink-0">Registered</span>`;
+      return;
+    }
+    statusEl.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800';
+    statusEl.innerHTML = `
+      <span class="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">${escapeHtml(text)}</span>
+      <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300 shrink-0">Not Registered</span>`;
+  }
+  async function lookupUserByEmail(email: string): Promise<{ name: string; email: string; isRegistered: boolean }> {
+    const e = String(email || '').trim().toLowerCase();
+    const regMap = getRegisteredUserMap();
+    if (regMap.has(e)) {
+      const hit = regMap.get(e)!;
+      return { name: hit.name, email: e, isRegistered: true };
+    }
+    if (isSupabaseConfigured() && !isProfilesTableMissing()) {
+      try {
+        const exact = await findRegisteredUserByEmail(e);
+        if (exact) {
+          const hit = { id: exact.id, name: String(exact.name || nameFromEmail(e)), email: e };
+          if (!registeredProfiles.some(p => p.email === e)) registeredProfiles.push(hit);
+          return { name: hit.name, email: e, isRegistered: true };
+        }
+      } catch (err) {
+        console.warn('User lookup failed:', err);
+      }
+    }
+    return { name: e, email: e, isRegistered: false };
+  }
+  async function resolveUserEmailField(opts: {
+    emailInputId: string;
+    nameInputId: string;
+    registeredInputId: string;
+    statusId: string;
+    excludeSelf: boolean;
+  }): Promise<{ ok: boolean; name?: string; email?: string; isRegistered?: boolean; error?: string }> {
+    const emailEl = document.getElementById(opts.emailInputId) as HTMLInputElement | null;
+    const nameEl = document.getElementById(opts.nameInputId) as HTMLInputElement | null;
+    const regEl = document.getElementById(opts.registeredInputId) as HTMLInputElement | null;
+    const statusEl = document.getElementById(opts.statusId);
+    const raw = String(emailEl?.value || '').trim();
+    if (!raw) {
+      if (nameEl) nameEl.value = '';
+      if (regEl) regEl.value = 'false';
+      renderEmailLookupStatus(statusEl, 'hidden');
+      return { ok: false, error: 'Enter a Gmail username' };
+    }
+    const parsed = parseGmailLocalPart(raw);
+    if (!parsed.ok) {
+      if (nameEl) nameEl.value = '';
+      if (regEl) regEl.value = 'false';
+      renderEmailLookupStatus(statusEl, 'error', parsed.error || 'Enter a valid Gmail username');
+      return { ok: false, error: parsed.error || 'Enter a valid Gmail username' };
+    }
+    const email = parsed.email;
+    if (emailEl && emailEl.value !== parsed.local) emailEl.value = parsed.local;
+    if (opts.excludeSelf && isSelfEmail(email)) {
+      if (nameEl) nameEl.value = '';
+      if (regEl) regEl.value = 'false';
+      renderEmailLookupStatus(statusEl, 'error', 'You cannot select yourself for this entry');
+      return { ok: false, error: 'You cannot select yourself for this entry' };
+    }
+    const regMap = getRegisteredUserMap();
+    if (!regMap.has(email) && isSupabaseConfigured() && !isProfilesTableMissing()) {
+      renderEmailLookupStatus(statusEl, 'loading');
+    }
+    const resolved = await lookupUserByEmail(email);
+    // Ignore stale response if the user kept typing while lookup was in flight.
+    const currentParsed = parseGmailLocalPart(emailEl?.value || '');
+    if (!currentParsed.ok || currentParsed.email !== email) {
+      return { ok: false };
+    }
+    if (nameEl) nameEl.value = resolved.name;
+    if (regEl) regEl.value = resolved.isRegistered ? 'true' : 'false';
+    if (resolved.isRegistered) renderEmailLookupStatus(statusEl, 'registered', resolved.name);
+    else renderEmailLookupStatus(statusEl, 'unregistered', resolved.email);
+    return { ok: true, ...resolved };
+  }
+  function onTxPartyEmailInput() {
+    stripPastedGmailSuffix(document.getElementById('tx-party-email') as HTMLInputElement | null);
+    const nameEl = document.getElementById('tx-party') as HTMLInputElement | null;
+    const regEl = document.getElementById('tx-party-registered') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = '';
+    if (regEl) regEl.value = 'false';
+    renderEmailLookupStatus(document.getElementById('tx-party-status'), 'hidden');
+  }
+  function onTxPartyEmailBlur() {
+    const emailEl = document.getElementById('tx-party-email') as HTMLInputElement | null;
+    if (!String(emailEl?.value || '').trim()) {
+      onTxPartyEmailInput();
+      return;
+    }
+    void resolveUserEmailField({
+      emailInputId: 'tx-party-email',
+      nameInputId: 'tx-party',
+      registeredInputId: 'tx-party-registered',
+      statusId: 'tx-party-status',
+      excludeSelf: true,
+    });
+  }
+  function clearSelectedTxParty() {
+    const partyEl = document.getElementById('tx-party') as HTMLInputElement | null;
+    const emailEl = document.getElementById('tx-party-email') as HTMLInputElement | null;
+    const regEl = document.getElementById('tx-party-registered') as HTMLInputElement | null;
+    if (partyEl) partyEl.value = '';
+    if (emailEl) emailEl.value = '';
+    if (regEl) regEl.value = 'false';
+    renderEmailLookupStatus(document.getElementById('tx-party-status'), 'hidden');
+  }
+
+  function formatTxModes(t: any): string {
+    if (Array.isArray(t?.payments) && t.payments.length > 1) {
+      const withAmt = t.payments.filter((p: any) => Number(p.amount) > 0);
+      if (withAmt.length > 0) return withAmt.map((p: any) => `${p.mode} (${formatINR(p.amount)})`).join(', ');
+    }
+    if (Array.isArray(t?.modes) && t.modes.length > 0) return t.modes.join(', ');
+    return t?.mode || 'Cash';
+  }
+  function renderTxModes() {
+    const wrap = document.getElementById('tx-modes-wrap');
+    if (wrap) {
+      const jsArg = (s: string) => escapeHtml(JSON.stringify(s));
+      wrap.innerHTML = PAYMENT_MODE_OPTIONS.map(m => {
+        const active = txModes.includes(m);
+        return `<button type="button" onclick="toggleTxMode(${jsArg(m)})" class="px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer border ${active ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-400'}">${escapeHtml(m)}</button>`;
+      }).join('');
+    }
+    const splits = document.getElementById('tx-payment-splits');
+    if (!splits) return;
+    if (txModes.length <= 1) {
+      splits.classList.add('hidden');
+      splits.innerHTML = '';
+      return;
+    }
+    splits.classList.remove('hidden');
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(s));
+    splits.innerHTML = `
+      <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Split Amounts (Optional)</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        ${txModes.map(m => `
+          <div class="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+            <span class="text-xs font-bold text-slate-600 dark:text-slate-300 w-16 shrink-0 truncate">${escapeHtml(m)}</span>
+            <input type="number" step="0.01" min="0" value="${txModeAmounts[m] > 0 ? txModeAmounts[m] : ''}" oninput="updateTxModeAmount(${jsArg(m)}, this.value)" placeholder="₹0.00" class="flex-1 min-w-0 px-2 py-1 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>`).join('')}
+      </div>`;
+  }
+  function toggleTxMode(mode: string) {
+    const idx = txModes.indexOf(mode);
+    if (idx >= 0) {
+      if (txModes.length === 1) { showToast('Keep at least one payment mode'); return; }
+      txModes.splice(idx, 1);
+      delete txModeAmounts[mode];
+    } else {
+      txModes.push(mode);
+    }
+    renderTxModes();
+  }
+  function updateTxModeAmount(mode: string, val: string) {
+    const amt = parseFloat(val);
+    if (amt > 0) txModeAmounts[mode] = amt;
+    else delete txModeAmounts[mode];
+    const splitSum = txModes.reduce((s, m) => s + (Number(txModeAmounts[m]) || 0), 0);
+    if (splitSum > 0) (document.getElementById('tx-amount') as HTMLInputElement).value = splitSum.toFixed(2);
+  }
+
+  function openActiveLedgerModal() {
+    const modalType = ledgerTab === 'out' ? 'out' : 'in';
+    (document.getElementById('tx-type') as HTMLInputElement).value = modalType;
+    document.getElementById('tx-modal-title').textContent = modalType === 'in' ? 'Add Input Entry' : 'Add Output Entry';
+    document.getElementById('tx-party-label').textContent = modalType === 'in' ? 'Received From (Gmail)' : 'Given To (Gmail)';
+    const txHeader = document.getElementById('tx-modal-header');
+    if (txHeader) {
+      txHeader.className = `px-5 py-4 bg-gradient-to-r ${modalType === 'in' ? 'from-emerald-600 to-teal-600' : 'from-rose-600 to-pink-600'} text-white flex items-center justify-between shrink-0`;
+    }
+    const txSubmit = document.getElementById('tx-submit-btn');
+    if (txSubmit) {
+      txSubmit.className = `flex-1 py-2.5 rounded-xl ${modalType === 'in' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer`;
+    }
+    (document.getElementById('tx-amount') as HTMLInputElement).value = '';
+    (document.getElementById('tx-date') as HTMLInputElement).value = todayISO();
+    (document.getElementById('tx-notes') as HTMLInputElement).value = '';
+    clearSelectedTxParty();
+    refreshRegisteredProfiles();
+    txItems = [];
+    txModes = ['Cash'];
+    txModeAmounts = {};
+    renderTxItems();
+    renderTxModes();
+    openModal('tx-modal');
+    setTimeout(() => (document.getElementById('tx-amount') as HTMLInputElement | null)?.focus(), 50);
+  }
+  async function submitTx(e) {
+    e.preventDefault();
+    const type = (document.getElementById('tx-type') as HTMLInputElement).value;
+    const amount = parseFloat((document.getElementById('tx-amount') as HTMLInputElement).value) || 0;
+    const date = (document.getElementById('tx-date') as HTMLInputElement).value || todayISO();
+    const resolved = await resolveUserEmailField({
+      emailInputId: 'tx-party-email',
+      nameInputId: 'tx-party',
+      registeredInputId: 'tx-party-registered',
+      statusId: 'tx-party-status',
+      excludeSelf: true,
+    });
+    if (!resolved.ok || !resolved.name || !resolved.email) {
+      if (resolved.error) showToast(resolved.error, 'error');
+      (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus();
+      return;
+    }
+    const party = resolved.name;
+    const partyEmail = resolved.email;
+    const partyRegistered = Boolean(resolved.isRegistered);
+    if (!partyRegistered) upsertContact(party, partyEmail);
+    const modes = txModes.length ? [...txModes] : ['Cash'];
+    const mode = modes.join(', ');
+    const payments = modes.length === 1
+      ? [{ mode: modes[0], amount }]
+      : modes.map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }));
+    const notes = (document.getElementById('tx-notes') as HTMLInputElement).value.trim();
+    const validItems = txItems.filter(it => it.itemId && Number(it.qty) > 0).map(it => ({ ...it, qty: Number(it.qty) }));
+    validItems.forEach(it => {
+      const p = state.products.find(x => x.id === it.itemId);
+      if (p) {
+        if (type === 'in') p.qty = Math.max(0, Number(p.qty) - it.qty);
+        else p.qty = Number(p.qty) + it.qty;
+        p.stockHistory = p.stockHistory || [];
+        p.stockHistory.unshift({ type: type === 'in' ? 'out' : 'in', qty: it.qty, note: `${type === 'in' ? 'Sale' : 'Purchase'} • ${party}`, date });
+      }
+    });
+    const first = validItems[0];
+    const tx = {
+      id: uid(),
+      createdAt: new Date().toISOString(),
+      type,
+      amount,
+      date,
+      party,
+      partyEmail,
+      itemId: first ? first.itemId : '',
+      itemName: validItems.map(it => it.itemName).join(', '),
+      itemQty: validItems.reduce((s, it) => s + it.qty, 0),
+      items: validItems,
+      mode,
+      modes,
+      payments,
+      notes,
+    };
+    ensureBillRecord(tx, state);
+    state.transactions.unshift(tx);
+    txItems = [];
+    txModes = ['Cash'];
+    txModeAmounts = {};
+    saveState(); closeModal('tx-modal'); renderAll(); showToast('Entry saved!');
+  }
+  function openTxDetailModal(id) {
+    const t = state.transactions.find(x => x.id === id); if (!t) return;
+    currentDetailTxId = id;
+    document.getElementById('txd-party').textContent = t.party;
+    document.getElementById('txd-type-badge').textContent = t.type === 'in' ? 'Input (Received)' : 'Output (Given)';
+    document.getElementById('txd-type-badge').className = `text-[11px] font-semibold ${t.type === 'in' ? 'text-emerald-600' : 'text-rose-600'}`;
+    document.getElementById('txd-amount').textContent = formatINR(t.amount);
+    document.getElementById('txd-date').textContent = t.date;
+    document.getElementById('txd-mode').textContent = formatTxModes(t);
+    document.getElementById('txd-particulars').textContent = formatTxParticulars(t) || 'General Entry';
+    document.getElementById('txd-notes').textContent = t.notes || '—';
+    openModal('tx-detail-modal');
+  }
+  function deleteCurrentTx() { state.transactions = state.transactions.filter(t => t.id !== currentDetailTxId); saveState(); closeModal('tx-detail-modal'); renderAll(); showToast('Entry deleted'); }
+  function openBillFromDetail() {
+    const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
+    if (ensureBillRecord(t, state)) saveState();
+    const bill = t.bill;
+    const fullUrl = getBillUrl(bill.billId);
+    const verification = verifyBillRecord(t);
+    document.getElementById('bill-print-area').innerHTML = renderBillSheetHtml(bill, {
+      verifyCode: verification.code,
+      fullUrl,
+    });
+    openModal('bill-modal');
+    billQrCleanup?.();
+    billQrCleanup = mountBillQr(document.getElementById('bill-qr'), fullUrl, 112);
+  }
+  function openPublicBill() {
+    const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
+    if (ensureBillRecord(t, state)) saveState();
+    window.open(getBillUrl(getBillId(t)), '_blank', 'noopener,noreferrer');
+  }
+  function shareBill() {
+    const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
+    if (ensureBillRecord(t, state)) saveState();
+    const bill = t.bill;
+    const fullUrl = getBillUrl(bill.billId);
+    const { grandTotal } = getBillTotals(bill);
+    const itemLines = bill.items.length
+      ? bill.items.map(it => `• ${it.itemName} × ${it.qty} = ${formatINR(Number(it.price || 0) * Number(it.qty || 0))}`).join('\n')
+      : `• General ${bill.type === 'in' ? 'Receipt' : 'Payment'} = ${formatINR(bill.amount)}`;
+    const text = [
+      `*${bill.business.name || 'Denapawna'}*`,
+      bill.business.address || '',
+      bill.business.phone || '',
+      `Receipt: #${getInvoiceNumber(bill)}`,
+      `Bill ID: ${bill.billId}`,
+      `Date: ${formatBillDate(bill.date)}`,
+      `${bill.type === 'in' ? 'Received From' : 'Given To'}: ${bill.party}`,
+      `Payment Mode: ${bill.mode || 'Cash'}`,
+      '',
+      itemLines,
+      '',
+      `Total: *${formatINR(grandTotal)}*`,
+      bill.notes ? `Note: ${bill.notes}` : '',
+      '',
+      `Verify genuineness: ${fullUrl}`,
+      '_Powered by Denapawna_',
+    ].filter((line, i, arr) => !(line === '' && arr[i - 1] === '')).join('\n');
+    if (navigator.share) {
+      navigator.share({ title: `Receipt #${getInvoiceNumber(bill)}`, text, url: fullUrl }).catch(() => {});
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast('Bill text & verification link copied!');
+    }
+  }
+
+  function openItemPickerModal() { itemPickerCategory = 'All'; document.getElementById('item-picker-search').value = ''; renderItemPicker(); openModal('item-picker-modal'); }
+  function setItemPickerCategory(cat: string) { itemPickerCategory = cat; renderItemPicker(); }
+  function renderItemPicker() {
+    const cats = ['All', ...state.categories];
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    document.getElementById('item-picker-cats').innerHTML = cats.map(c => `<button type="button" onclick="setItemPickerCategory(${jsArg(c)})" class="px-3 py-1 rounded-full text-[11px] font-bold shrink-0 transition cursor-pointer ${itemPickerCategory === c ? 'bg-emerald-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">${escapeHtml(c)}</button>`).join('');
+    const q = document.getElementById('item-picker-search').value.toLowerCase();
+    const items = state.products.filter(p => itemPickerCategory === 'All' || p.category === itemPickerCategory).filter(p => !q || p.name.toLowerCase().includes(q));
+    document.getElementById('item-picker-list').innerHTML = items.length ? items.map(p => `
+            <button type="button" onclick="selectPickerItem('${p.id}')" class="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-left flex items-center justify-between transition">
+              <div><p class="text-sm font-bold">${escapeHtml(p.name)}</p><p class="text-[10px] text-slate-500">${escapeHtml(p.category)} • Stock: ${p.qty} ${escapeHtml(p.unit)}</p></div>
+              <span class="text-xs font-extrabold text-emerald-600">${formatINR(p.price)}</span>
+            </button>`).join('') : `<p class="text-center text-xs text-slate-400 py-6">No matching items</p>`;
+  }
+  function selectPickerItem(id) {
+    const p = state.products.find(x => x.id === id);
+    if (!p) return;
+    const existing = txItems.find(it => it.itemId === p.id);
+    if (existing) {
+      existing.qty = Number(existing.qty || 0) + 1;
+    } else {
+      txItems.push({ itemId: p.id, itemName: p.name, unit: p.unit || 'pc', price: Number(p.price) || 0, qty: 1 });
+    }
+    renderTxItems();
+    recalcTxAmountFromItem();
+    closeModal('item-picker-modal');
+  }
+  function recalcTxAmountFromItem() {
+    const total = txItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
+    if (txItems.length > 0) (document.getElementById('tx-amount') as HTMLInputElement).value = total.toFixed(2);
+  }
+
+  function setStockCategory(cat: string) { activeStockCategory = cat; renderStock(); }
+  function renderStock() {
+    const cats = ['All', ...state.categories];
+    const bar = document.getElementById('stock-category-bar'); if (!bar) return;
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    bar.innerHTML =
+      cats.map(c => {
+        const active = activeStockCategory === c;
+        return `<button type="button" onclick="setStockCategory(${jsArg(c)})" class="px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition cursor-pointer ${active ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'}">${escapeHtml(c)}</button>`;
+      }).join('') +
+      `<button type="button" onclick="openCategoryModal()" aria-label="Manage categories" title="Add, edit, or delete categories" class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 border border-dashed border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 transition cursor-pointer"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg><span>Manage</span></button>`;
+    const list = state.products.filter(p => activeStockCategory === 'All' || p.category === activeStockCategory);
+    const grid = document.getElementById('stock-grid'); if (!grid) return;
+    if (!list.length) { grid.innerHTML = `<div class="col-span-full p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No products in this category. Tap <b>+</b> to add one.</div>`; return; }
+    grid.innerHTML = list.map(p => `
+        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3 flex flex-col justify-between">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(p.category)}</span>${Number(p.qty) <= 5 ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/50 text-rose-600">Low Stock</span>` : ''}</div>
+              <h3 class="text-sm font-extrabold mt-1.5 truncate">${escapeHtml(p.name)}</h3>
+            </div>
+            <button type="button" onclick="openProductModal('${p.id}')" title="Edit product" aria-label="Edit product" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30"><p class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">Selling Rate</p><p class="text-sm font-extrabold">${formatINR(p.price)}<span class="text-[10px] font-semibold text-slate-500">/${escapeHtml(p.unit)}</span></p></div>
+            <div class="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"><p class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">Available</p><p class="text-sm font-extrabold">${p.qty} <span class="text-[10px] font-semibold text-slate-500">${escapeHtml(p.unit)}</span></p></div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="openRateModal('${p.id}')" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition">Rate</button>
+            <button type="button" onclick="openStockLedgerModal('${p.id}')" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition">Ledger</button>
+          </div>
+        </div>`).join('');
+  }
+
+  function openProductModal(editId = '') {
+    const catOptions = state.categories.length ? state.categories : ['General'];
+    const catSel = document.getElementById('prod-cat'); catSel.innerHTML = catOptions.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    const wrap = document.getElementById('prod-price-qty-wrap'); const priceInput = document.getElementById('prod-price'); const qtyInput = document.getElementById('prod-qty');
+    document.getElementById('prod-edit-id').value = editId;
+    if (editId) { const p = state.products.find(x => x.id === editId); if (!p) return; document.getElementById('prod-modal-title').textContent = 'Edit Product'; document.getElementById('prod-name').value = p.name; catSel.value = p.category; document.getElementById('prod-unit').value = p.unit; wrap.classList.add('hidden'); priceInput.required = false; qtyInput.required = false; }
+    else { document.getElementById('prod-modal-title').textContent = 'Add Product'; document.getElementById('prod-name').value = ''; priceInput.value = ''; qtyInput.value = ''; wrap.classList.remove('hidden'); priceInput.required = true; qtyInput.required = true; }
+    openModal('product-modal');
+  }
+  function submitProduct(e) { e.preventDefault(); const editId = document.getElementById('prod-edit-id').value; const name = document.getElementById('prod-name').value.trim(); const category = document.getElementById('prod-cat').value; const unit = document.getElementById('prod-unit').value; if (editId) { const p = state.products.find(x => x.id === editId); if (p) { p.name = name; p.category = category; p.unit = unit; } showToast('Product updated'); } else { const price = parseFloat(document.getElementById('prod-price').value) || 0; const qty = parseFloat(document.getElementById('prod-qty').value) || 0; state.products.unshift({ id: uid(), name, category, unit, price, qty, rateHistory: [{ price, date: todayISO() }], stockHistory: qty > 0 ? [{ type: 'in', qty, note: 'Opening stock', date: todayISO() }] : [] }); showToast('Product added'); } saveState(); closeModal('product-modal'); renderStock(); }
+  function renderCategoryManageList() {
+    const listEl = document.getElementById('cat-manage-list');
+    if (!listEl) return;
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    if (!state.categories.length) {
+      listEl.innerHTML = `<p class="text-xs text-slate-400 py-2">No categories yet.</p>`;
+      return;
+    }
+    listEl.innerHTML = state.categories.map(c => {
+      const count = state.products.filter(p => p.category === c).length;
+      return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <p class="text-xs font-bold truncate">${escapeHtml(c)}</p>
+          <p class="text-[10px] text-slate-400">${count} ${count === 1 ? 'product' : 'products'}</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="openCategoryModal(${jsArg(c)})" aria-label="Edit ${escapeHtml(c)}" title="Edit" class="w-7 h-7 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+          </button>
+          <button type="button" onclick="deleteCategory(${jsArg(c)})" aria-label="Delete ${escapeHtml(c)}" title="Delete" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 flex items-center justify-center transition cursor-pointer">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+          </button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  function openCategoryModal(editName = '') {
+    const isEdit = Boolean(editName);
+    (document.getElementById('cat-edit-name') as HTMLInputElement).value = editName || '';
+    (document.getElementById('cat-name-input') as HTMLInputElement).value = editName || '';
+    const titleEl = document.getElementById('cat-modal-title');
+    if (titleEl) titleEl.textContent = isEdit ? 'Edit Category' : 'Add Category';
+    const submitBtn = document.getElementById('cat-submit-btn');
+    if (submitBtn) submitBtn.textContent = isEdit ? 'Save' : 'Add Category';
+    const cancelBtn = document.getElementById('cat-cancel-edit-btn');
+    if (cancelBtn) cancelBtn.classList.toggle('hidden', !isEdit);
+    const deleteBtn = document.getElementById('cat-delete-btn');
+    if (deleteBtn) deleteBtn.classList.toggle('hidden', !isEdit);
+    renderCategoryManageList();
+    openModal('category-modal');
+    setTimeout(() => (document.getElementById('cat-name-input') as HTMLInputElement | null)?.focus(), 50);
+  }
+  function submitCategory(e) {
+    e.preventDefault();
+    const oldName = (document.getElementById('cat-edit-name') as HTMLInputElement).value.trim();
+    const name = (document.getElementById('cat-name-input') as HTMLInputElement).value.trim();
+    if (!name) return;
+    if (name.toLowerCase() === 'all') { showToast('"All" is reserved'); return; }
+    if (oldName) {
+      const idx = state.categories.indexOf(oldName);
+      if (idx === -1) return;
+      const dup = state.categories.some((c, i) => i !== idx && c.toLowerCase() === name.toLowerCase());
+      if (dup) { showToast('Category already exists'); return; }
+      state.categories[idx] = name;
+      state.products.forEach(p => { if (p.category === oldName) p.category = name; });
+      if (activeStockCategory === oldName) activeStockCategory = name;
+      if (itemPickerCategory === oldName) itemPickerCategory = name;
+      saveState(); renderStock();
+      openCategoryModal();
+      showToast('Category updated');
+    } else {
+      const dup = state.categories.some(c => c.toLowerCase() === name.toLowerCase());
+      if (dup) { showToast('Category already exists'); return; }
+      state.categories.push(name);
+      saveState(); renderStock();
+      openCategoryModal();
+      showToast('Category added');
+    }
+  }
+  function deleteCategory(name: string) {
+    if (!name) return;
+    if (state.categories.length <= 1) { showToast('Keep at least one category'); return; }
+    const affected = state.products.filter(p => p.category === name).length;
+    const remaining = state.categories.filter(c => c !== name);
+    const fallback = remaining[0];
+    if (affected > 0 && !window.confirm(`Delete "${name}"? ${affected} ${affected === 1 ? 'product' : 'products'} will be moved to "${fallback}".`)) return;
+    state.categories = remaining;
+    if (affected > 0) state.products.forEach(p => { if (p.category === name) p.category = fallback; });
+    if (activeStockCategory === name) activeStockCategory = 'All';
+    if (itemPickerCategory === name) itemPickerCategory = 'All';
+    saveState(); renderStock();
+    openCategoryModal();
+    showToast('Category deleted');
+  }
+  function deleteCurrentCategory() {
+    const oldName = (document.getElementById('cat-edit-name') as HTMLInputElement).value.trim();
+    if (oldName) deleteCategory(oldName);
+  }
+  function openRateModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentRateProdId = id; document.getElementById('rate-prod-name').textContent = p.name; document.getElementById('rate-new-input').value = p.price; const hist = p.rateHistory || []; document.getElementById('rate-history-list').innerHTML = hist.length ? hist.map((r, i) => `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 flex items-center justify-between text-xs"><span class="font-bold">${formatINR(r.price)}</span><span class="text-slate-500">${escapeHtml(r.date)}${i === 0 ? ' • Current' : ''}</span></div>`).join('') : `<p class="text-xs text-slate-400">No rate history yet.</p>`; openModal('rate-modal'); }
+  function saveNewRate(e) { e.preventDefault(); const p = state.products.find(x => x.id === currentRateProdId); if (!p) return; const newRate = parseFloat(document.getElementById('rate-new-input').value) || 0; p.price = newRate; p.rateHistory = p.rateHistory || []; p.rateHistory.unshift({ price: newRate, date: todayISO() }); saveState(); renderStock(); openRateModal(p.id); showToast('Selling rate updated'); }
+  function openStockLedgerModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentLedgerProdId = id; const hist = p.stockHistory || []; const totalIn = hist.filter(h => h.type === 'in').reduce((s, h) => s + Number(h.qty), 0); const totalOut = hist.filter(h => h.type === 'out').reduce((s, h) => s + Number(h.qty), 0); const totalAdj = hist.filter(h => h.type === 'adjusted').length; document.getElementById('sl-prod-name').textContent = p.name; document.getElementById('sl-prod-meta').textContent = `${p.category} • Unit: ${p.unit}`; document.getElementById('sl-in').textContent = totalIn; document.getElementById('sl-out').textContent = totalOut; document.getElementById('sl-adj').textContent = totalAdj; document.getElementById('sl-cur').textContent = p.qty; document.getElementById('sl-history-list').innerHTML = hist.length ? hist.map(h => { const badge = h.type === 'in' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : h.type === 'out' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'; const label = h.type === 'adjusted' ? `Adjusted (${h.from} → ${h.to})` : `${h.type.toUpperCase()} (${h.qty})`; return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-xs"><div class="min-w-0"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badge}">${label}</span><p class="text-[11px] text-slate-500 mt-1 truncate">${escapeHtml(h.note || '—')}</p></div><span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(h.date)}</span></div>`; }).join('') : `<p class="text-center text-xs text-slate-400 py-4">No movements yet.</p>`; openModal('stock-ledger-modal'); }
+  function openAdjustStockModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentAdjustProdId = id; document.getElementById('adj-cur-qty').textContent = `${p.qty} ${p.unit}`; document.getElementById('adj-new-qty').value = p.qty; document.getElementById('adj-note').value = ''; updateAdjDiff(); openModal('adjust-stock-modal'); }
+  function updateAdjDiff() { const p = state.products.find(x => x.id === currentAdjustProdId); if (!p) return; const next = parseFloat(document.getElementById('adj-new-qty').value) || 0; const diff = next - Number(p.qty); document.getElementById('adj-diff-text').textContent = `Difference: ${diff >= 0 ? '+' : ''}${diff} ${p.unit}`; }
+  function submitAdjustStock(e) { e.preventDefault(); const p = state.products.find(x => x.id === currentAdjustProdId); if (!p) return; const oldQty = Number(p.qty); const newQty = parseFloat(document.getElementById('adj-new-qty').value) || 0; p.qty = newQty; p.stockHistory = p.stockHistory || []; p.stockHistory.unshift({ type: 'adjusted', qty: newQty - oldQty, from: oldQty, to: newQty, note: document.getElementById('adj-note').value.trim() || 'Physical stock settled', date: todayISO() }); saveState(); closeModal('adjust-stock-modal'); renderStock(); openStockLedgerModal(p.id); showToast('Stock settled!'); }
+
+  function renderBusinessProfile() {
+    const el = document.getElementById('business-profile-full');
+    if (!el) return;
+    const b = state.business;
+    const t = state.tax;
+    const taxPillClass = t.enabled
+      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400';
+    const taxStatusLabel = t.enabled ? `${escapeHtml(t.label)} ${t.rate}%` : 'Off';
+    const taxModeLabel = t.mode === 'inclusive' ? 'Inclusive' : 'Exclusive';
+    el.innerHTML = `
+      <!-- BUSINESS CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-xl font-extrabold truncate">${escapeHtml(state.hasBusiness ? b.name : 'Personal Khata')}</h2>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white shrink-0">${state.hasBusiness ? 'Active' : 'Personal Mode'}</span>
+            </div>
+            <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? (b.address || '—') : 'Set up a business to unlock Output & Stock')}</p>
+          </div>
+          ${state.hasBusiness
+            ? `<button type="button" onclick="openBusinessWizard(2)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold shrink-0 transition cursor-pointer">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+                <span>Edit</span>
+              </button>`
+            : `<button type="button" onclick="openBusinessWizard(1)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-emerald-700 hover:bg-emerald-50 text-xs font-bold shrink-0 shadow-sm transition cursor-pointer">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
+                <span>Business Setup</span>
+              </button>`}
+        </div>
+        <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Owner</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(b.ownerName || state.user?.name || '—')}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Phone</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(b.phone || '—')}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Status</p>
+            <p class="text-sm font-bold mt-0.5 ${state.hasBusiness ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}">${state.hasBusiness ? 'Active' : 'Personal Mode'}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAX DETAILS CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" /></svg>
+            </span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <h3 class="text-sm font-extrabold truncate">Tax &amp; GST</h3>
+                <span class="px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${taxPillClass}">${taxStatusLabel}</span>
+              </div>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">Tax preferences applied to bills &amp; receipts</p>
+            </div>
+          </div>
+          <button type="button" onclick="openTaxSetupModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold shrink-0 transition cursor-pointer">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+            <span>Edit</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Tax Label</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(t.label || 'GST')}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Rate</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${t.enabled ? `${escapeHtml(t.rate)}%` : 'Off'}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mode</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${t.enabled ? taxModeLabel : '—'}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">GSTIN / Tax No.</p>
+            <p class="text-sm font-mono font-bold mt-0.5 truncate">${escapeHtml(t.number || '—')}</p>
+          </div>
+        </div>
+      </div>`;
+  }
+  function getCurrentDeviceId(): string {
+    try {
+      let id = localStorage.getItem('denapawna_device_id');
+      if (!id) {
+        id = 'dev_' + Math.random().toString(36).slice(2, 10);
+        localStorage.setItem('denapawna_device_id', id);
+      }
+      return id;
+    } catch {
+      return 'dev_local';
+    }
+  }
+  function getCurrentDeviceInfo() {
+    const ua = navigator.userAgent || '';
+    const isTablet = /iPad|Tablet/i.test(ua);
+    const isMobile = !isTablet && /Android|iPhone|iPod|Mobile/i.test(ua);
+    const deviceType = isTablet ? 'tablet' : isMobile ? 'mobile' : 'desktop';
+    let os = 'Unknown OS';
+    if (/Windows/i.test(ua)) os = 'Windows';
+    else if (/Android/i.test(ua)) os = 'Android';
+    else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+    else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+    let browser = 'Browser';
+    if (/Edg\//i.test(ua)) browser = 'Edge';
+    else if (/OPR\//i.test(ua)) browser = 'Opera';
+    else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+    else if (/Safari\//i.test(ua)) browser = 'Safari';
+    return {
+      id: getCurrentDeviceId(),
+      deviceType,
+      browser,
+      os,
+      label: `${browser} on ${os}`,
+      lastActive: new Date().toISOString(),
+    };
+  }
+  function formatRelativeActive(iso: string): string {
+    if (!iso) return 'Active recently';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Active recently';
+    const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (diffSec < 60) return 'Active now';
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+  function getActiveDevicesList() {
+    const current = getCurrentDeviceInfo();
+    const others = (Array.isArray(state.activeDevices) ? state.activeDevices : []).filter(
+      (d) => d && d.id && d.id !== current.id
+    );
+    return [{ ...current, isCurrent: true }, ...others.map((d) => ({ ...d, isCurrent: false }))];
+  }
+  function removeDevice(id: string) {
+    if (!Array.isArray(state.activeDevices)) return;
+    state.activeDevices = state.activeDevices.filter((d) => d.id !== id);
+    saveState();
+    renderUserProfile();
+    showToast('Device removed');
+  }
+  function renderUserProfile() {
+    const el = document.getElementById('user-profile-full');
+    if (!el) return;
+    const u = state.user || {};
+    const initial = String(u.name || u.email || 'U').trim().charAt(0).toUpperCase();
+    const devices = getActiveDevicesList();
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    const devicesHtml = devices.map((d) => {
+      const icon = d.deviceType === 'mobile'
+        ? `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>`
+        : `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>`;
+      return `
+        <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="w-9 h-9 rounded-xl ${d.isCurrent ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700 dark:text-slate-300'} flex items-center justify-center shrink-0">
+              ${icon}
+            </span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <p class="text-xs font-extrabold truncate">${escapeHtml(d.label || 'Unknown Device')}</p>
+                ${d.isCurrent ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 shrink-0">This device</span>` : ''}
+              </div>
+              <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">${escapeHtml(d.isCurrent ? 'Active now' : formatRelativeActive(d.lastActive))}</p>
+            </div>
+          </div>
+          ${d.isCurrent
+            ? `<span class="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Online</span>`
+            : `<button type="button" onclick="removeDevice(${jsArg(d.id)})" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 text-[10px] font-bold shrink-0 transition cursor-pointer">Remove</button>`}
+        </div>`;
+    }).join('');
+    el.innerHTML = `
+      <!-- USER CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center gap-3.5">
+          <div class="w-12 h-12 rounded-2xl bg-white/20 text-white flex items-center justify-center text-lg font-extrabold shrink-0">${escapeHtml(initial)}</div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-xl font-extrabold truncate">${escapeHtml(u.name || 'User')}</h2>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white shrink-0">Active</span>
+            </div>
+            <p class="text-xs text-emerald-100 truncate mt-0.5">${escapeHtml(u.email || '—')}</p>
+          </div>
+        </div>
+        <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Full Name</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(u.name || '—')}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Email</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(u.email || '—')}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Phone</p>
+            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(u.phone || '—')}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- LOGGED DEVICES CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold">Logged Devices</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Active sessions signed in to your account</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shrink-0">${devices.length} active</span>
+        </div>
+        <div class="space-y-2">
+          ${devicesHtml}
+        </div>
+      </div>`;
+  }
+
+  function renderObservers() {
+    const container = document.getElementById('observers-list');
+    if (!container) return;
+    const searchEl = document.getElementById('observers-search') as HTMLInputElement | null;
+    const q = ((searchEl && searchEl.value) || '').toLowerCase().trim();
+    const list = (Array.isArray(state.observers) ? state.observers : []).filter(o =>
+      !q || `${o.name || ''} ${o.contact || ''} ${o.role || ''}`.toLowerCase().includes(q)
+    );
+    if (!list.length) {
+      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${q ? 'No matching observers found.' : 'No observers yet. Tap <b>Add</b> to give a user view-only access in their Monitored Khatas.'}</div>`;
+      return;
+    }
+    container.innerHTML = list.map(o => `
+      <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml((o.name || '?').trim().charAt(0).toUpperCase())}</div>
+          <div class="min-w-0">
+            <p class="text-sm font-bold truncate">${escapeHtml(o.name)}</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(o.contact)}${o.addedAt ? ` • Added ${escapeHtml(o.addedAt)}` : ''}</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">${escapeHtml(o.role || 'Observer')}</span>
+          <button type="button" onclick="removeObserver('${escapeHtml(o.id)}')" aria-label="Remove observer" class="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 flex items-center justify-center transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+          </button>
+        </div>
+      </div>`).join('');
+  }
+  function onObserverEmailInput() {
+    stripPastedGmailSuffix(document.getElementById('obs-contact') as HTMLInputElement | null);
+    const nameEl = document.getElementById('obs-name') as HTMLInputElement | null;
+    const regEl = document.getElementById('obs-registered') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = '';
+    if (regEl) regEl.value = 'false';
+    renderEmailLookupStatus(document.getElementById('obs-user-status'), 'hidden');
+  }
+  function onObserverEmailBlur() {
+    const emailEl = document.getElementById('obs-contact') as HTMLInputElement | null;
+    if (!String(emailEl?.value || '').trim()) {
+      onObserverEmailInput();
+      return;
+    }
+    void resolveUserEmailField({
+      emailInputId: 'obs-contact',
+      nameInputId: 'obs-name',
+      registeredInputId: 'obs-registered',
+      statusId: 'obs-user-status',
+      excludeSelf: false,
+    });
+  }
+  function clearSelectedObserver() {
+    const nameEl = document.getElementById('obs-name') as HTMLInputElement | null;
+    const contactEl = document.getElementById('obs-contact') as HTMLInputElement | null;
+    const regEl = document.getElementById('obs-registered') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = '';
+    if (contactEl) contactEl.value = '';
+    if (regEl) regEl.value = 'false';
+    renderEmailLookupStatus(document.getElementById('obs-user-status'), 'hidden');
+  }
+  function openObserverModal() {
+    clearSelectedObserver();
+    refreshRegisteredProfiles();
+    openModal('observer-modal');
+    setTimeout(() => (document.getElementById('obs-contact') as HTMLInputElement | null)?.focus(), 50);
+  }
+  async function submitObserver(e) {
+    e.preventDefault();
+    const role = 'Observer';
+    const resolved = await resolveUserEmailField({
+      emailInputId: 'obs-contact',
+      nameInputId: 'obs-name',
+      registeredInputId: 'obs-registered',
+      statusId: 'obs-user-status',
+      excludeSelf: false,
+    });
+    if (!resolved.ok || !resolved.name || !resolved.email) {
+      if (resolved.error) showToast(resolved.error, 'error');
+      (document.getElementById('obs-contact') as HTMLInputElement | null)?.focus();
+      return;
+    }
+    const name = resolved.name;
+    const contact = resolved.email;
+    const isRegistered = Boolean(resolved.isRegistered);
+    if (!isRegistered) upsertContact(name, contact);
+    if (!Array.isArray(state.observers)) state.observers = [];
+    if (state.observers.some(o => String(o.contact || '').trim().toLowerCase() === contact)) {
+      showToast('This user is already an observer');
+      return;
+    }
+    state.observers.unshift({ id: uid(), name, contact, role, addedAt: todayISO() });
+    saveState();
+    closeModal('observer-modal');
+    renderObservers();
+    showToast('Observer added!');
+  }
+  function removeObserver(id) {
+    if (!Array.isArray(state.observers)) return;
+    state.observers = state.observers.filter(o => o.id !== id);
+    saveState();
+    renderObservers();
+    showToast('Observer removed');
+  }
+  function getAllMonitoredKhatas() {
+    const myEmail = String(state.user?.email || '').trim().toLowerCase();
+    const sharedFromObservers = (Array.isArray(state.observers) ? state.observers : [])
+      .filter(o => myEmail && String(o.contact || '').trim().toLowerCase() === myEmail && state.hasBusiness && state.business?.name)
+      .map(o => ({
+        id: `obs_${o.id}`,
+        name: state.business.name,
+        ownerName: String(state.business?.ownerName || state.user?.name || '').trim(),
+        contact: state.business.phone || state.business.address || 'Observer Access',
+        addedAt: o.addedAt || '',
+        role: o.role || 'Observer',
+        transactions: Array.isArray(state.transactions) ? state.transactions : [],
+        fromObserver: true,
+      }));
+    const myLedgerEntries = myEmail
+      ? (Array.isArray(state.transactions) ? state.transactions : [])
+          .filter(t => String(t?.partyEmail || '').trim().toLowerCase() === myEmail)
+      : [];
+    const myLedger = myLedgerEntries.length ? [{
+      id: `my_ledger_${myEmail}`,
+      name: 'My Ledger',
+      ownerName: String(state.user?.name || nameFromEmail(myEmail)),
+      contact: myEmail,
+      addedAt: '',
+      role: 'My Entries',
+      transactions: myLedgerEntries,
+      fromObserver: false,
+      fromMyLedger: true,
+    }] : [];
+    const saved = (Array.isArray(state.monitoredKhatas) ? state.monitoredKhatas : []).map(k => ({
+      ...k,
+      name: String(k.businessName || k.business?.name || k.name || '').trim() || 'Business Khata',
+      ownerName: String(k.ownerName || k.owner?.name || k.business?.ownerName || '').trim(),
+      transactions: Array.isArray(k.transactions) ? k.transactions : [],
+      fromObserver: false,
+    }));
+    return [...myLedger, ...sharedFromObservers, ...saved];
+  }
+  function openMonitoredKhata(id: string) {
+    activeMonitoredKhataId = id;
+    monitoredTab = 'all';
+    const searchEl = document.getElementById('monitored-search') as HTMLInputElement | null;
+    if (searchEl) searchEl.value = '';
+    closeDrawer();
+    switchView('monitored');
+  }
+  function setMonitoredTab(tab: 'all' | 'in' | 'out') {
+    monitoredTab = tab;
+    renderMonitoredKhatas();
+  }
+  function renderMonitoredKhatas() {
+    const all = getAllMonitoredKhatas();
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    document.querySelectorAll('[data-monitored-count]').forEach((el) => {
+      const node = el as HTMLElement;
+      node.textContent = String(all.length);
+      node.className = `px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${all.length ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`;
+    });
+    document.querySelectorAll('[data-monitored-nav-list]').forEach((el) => {
+      if (!all.length) {
+        (el as HTMLElement).innerHTML = `<p class="px-3 py-1 text-[11px] text-slate-400">No monitored khatas yet</p>`;
+        return;
+      }
+      (el as HTMLElement).innerHTML = all.map(k => {
+        const active = currentView === 'monitored' && activeMonitoredKhataId === k.id;
+        return `
+          <button type="button" onclick="openMonitoredKhata(${jsArg(k.id)})" class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl transition cursor-pointer ${active ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}">
+            <span class="w-7 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center text-[11px] font-extrabold shrink-0">${escapeHtml((k.name || '?').trim().charAt(0).toUpperCase())}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-xs font-bold truncate">${escapeHtml(k.name)}</span>
+              <span class="block text-[10px] text-slate-400 truncate">${escapeHtml(k.ownerName ? `Owner: ${k.ownerName}` : (k.contact || 'Read Only'))}</span>
+            </span>
+          </button>`;
+      }).join('');
+    });
+
+    const viewEl = document.getElementById('view-monitored');
+    if (!viewEl) return;
+    const selected = all.find(k => k.id === activeMonitoredKhataId) || all[0] || null;
+    if (selected) activeMonitoredKhataId = selected.id;
+
+    const titleEl = viewEl.querySelector('header h2');
+    const subEl = viewEl.querySelector('header p');
+    if (titleEl) titleEl.textContent = selected ? selected.name : 'Monitored Khata';
+    if (subEl) {
+      const parts: string[] = ['Read-only'];
+      if (selected?.fromMyLedger) parts.push(`Entries linked to ${selected.contact}`);
+      else if (selected?.ownerName) parts.push(`Owner: ${selected.ownerName}`);
+      else if (selected?.contact) parts.push(selected.contact);
+      subEl.textContent = selected ? parts.join(' • ') : 'Read-only observer view';
+    }
+
+    const tAll = document.getElementById('mon-tab-all-btn');
+    const tIn = document.getElementById('mon-tab-in-btn');
+    const tOut = document.getElementById('mon-tab-out-btn');
+    if (tAll) tAll.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'all' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`;
+    if (tIn) tIn.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'in' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
+    if (tOut) tOut.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'out' ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500'}`;
+
+    const today = todayISO();
+    const dateEl = document.getElementById('mon-snapshot-date');
+    if (dateEl) dateEl.textContent = `Today • ${today}`;
+    const txs = selected && Array.isArray(selected.transactions) ? selected.transactions : [];
+    const todayIn = txs.filter(t => t.type === 'in' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const todayOut = txs.filter(t => t.type === 'out' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const mIn = document.getElementById('mon-kpi-in'); if (mIn) mIn.textContent = formatINR(todayIn);
+    const mOut = document.getElementById('mon-kpi-out'); if (mOut) mOut.textContent = formatINR(todayOut);
+    const mNet = document.getElementById('mon-kpi-net'); if (mNet) mNet.textContent = formatINR(todayIn - todayOut);
+
+    const container = document.getElementById('monitored-list');
+    if (!container) return;
+    if (!selected) {
+      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No monitored khatas yet. Entries recorded for your Gmail appear in "My Ledger" once you register, and a business khata appears here when your Gmail is added as an observer.</div>`;
+      return;
+    }
+
+    const indexed = txs.map((tx, idx) => ({ tx, idx }));
+    indexed.sort((a, b) => {
+      const da = String(a.tx.date || '');
+      const db = String(b.tx.date || '');
+      if (da !== db) return da.localeCompare(db);
+      return b.idx - a.idx;
+    });
+    let running = 0;
+    const withBal = indexed.map(({ tx }) => {
+      const amt = Number(tx.amount || 0);
+      running += tx.type === 'in' ? amt : -amt;
+      return { tx, runningBalance: running };
+    });
+    withBal.reverse();
+
+    const searchEl = document.getElementById('monitored-search') as HTMLInputElement | null;
+    const q = ((searchEl && searchEl.value) || '').toLowerCase().trim();
+    const list = withBal.filter(({ tx }) => {
+      if (monitoredTab !== 'all' && tx.type !== monitoredTab) return false;
+      if (!q) return true;
+      const part = formatTxParticulars(tx);
+      return `${tx.party || ''} ${part} ${tx.notes || ''} ${tx.mode || ''} ${tx.date || ''}`.toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      const label = monitoredTab === 'in' ? 'input ' : monitoredTab === 'out' ? 'output ' : '';
+      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${q ? 'No matching entries.' : `No ${label}entries in this khata yet.`}</div>`;
+      return;
+    }
+    container.innerHTML = list.map(({ tx: t, runningBalance }) => {
+      const part = formatTxParticulars(t);
+      const isIn = t.type === 'in';
+      const showAllMeta = monitoredTab === 'all';
+      return `
+        <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 min-w-0">
+              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
+              <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
+            </div>
+            <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+          </div>
+          <div class="text-right shrink-0">
+            <p class="whitespace-nowrap text-sm font-extrabold ${isIn ? 'text-emerald-600' : 'text-rose-600'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</p>
+            ${showAllMeta ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+  }
+  function removeMonitoredKhata(id) {
+    if (!Array.isArray(state.monitoredKhatas)) return;
+    state.monitoredKhatas = state.monitoredKhatas.filter(k => k.id !== id);
+    saveState();
+    renderMonitoredKhatas();
+    showToast('Monitored khata removed');
+  }
+
+  // BUYERS & SUPPLIERS (READ-ONLY USER-WISE LEDGER & STATS)
+  type PartyKind = 'buyers' | 'suppliers';
+  const PARTY_META: Record<PartyKind, { title: string; singular: string; totalLabel: string; type: string; badgeActive: string }> = {
+    buyers: { title: 'Buyers', singular: 'Buyer', totalLabel: 'Received', type: 'in', badgeActive: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' },
+    suppliers: { title: 'Suppliers', singular: 'Supplier', totalLabel: 'Given', type: 'out', badgeActive: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' },
+  };
+  const partyKeyOf = (t: any) => String(t?.partyEmail || t?.party || '').trim().toLowerCase() || 'unknown';
+
+  function getPartiesByKind(kind: PartyKind) {
+    const wantedType = PARTY_META[kind].type;
+    const txs = Array.isArray(state.transactions) ? state.transactions : [];
+    const keys = new Set<string>();
+    txs.forEach((t: any) => { if (t?.type === wantedType) keys.add(partyKeyOf(t)); });
+    const sum = (arr: any[]) => arr.reduce((s, t) => s + Number(t.amount || 0), 0);
+    return Array.from(keys).map(key => {
+      const allTx = txs.filter((t: any) => partyKeyOf(t) === key);
+      const kindTx = allTx.filter((t: any) => t.type === wantedType);
+      const inTx = allTx.filter((t: any) => t.type === 'in');
+      const outTx = allTx.filter((t: any) => t.type === 'out');
+      const latest = allTx.find((t: any) => t.date) || allTx[0];
+      const totalIn = sum(inTx);
+      const totalOut = sum(outTx);
+      return {
+        key,
+        name: String(latest?.party || key).trim() || 'Unknown',
+        email: String(allTx.find((t: any) => t.partyEmail)?.partyEmail || '').trim(),
+        entries: allTx.length,
+        kindEntries: kindTx.length,
+        inCount: inTx.length,
+        outCount: outTx.length,
+        totalIn,
+        totalOut,
+        totalKind: sum(kindTx),
+        net: totalIn - totalOut,
+        lastDate: String(latest?.date || ''),
+        txs: allTx,
+      };
+    }).sort((a, b) => b.totalKind - a.totalKind || b.kindEntries - a.kindEntries || a.name.localeCompare(b.name));
+  }
+
+  function renderPartyLedgerHtml(kind: PartyKind, party: ReturnType<typeof getPartiesByKind>[number]): string {
+    const meta = PARTY_META[kind];
+    const indexed = party.txs.map((tx: any, idx: number) => ({ tx, idx }));
+    indexed.sort((a: any, b: any) => {
+      const da = String(a.tx.date || '');
+      const db = String(b.tx.date || '');
+      if (da !== db) return da.localeCompare(db);
+      return b.idx - a.idx;
+    });
+    let running = 0;
+    const withBal = indexed.map(({ tx }: any) => {
+      const amt = Number(tx.amount || 0);
+      running += tx.type === 'in' ? amt : -amt;
+      return { tx, runningBalance: running };
+    }).reverse();
+    const avatarCls = kind === 'buyers'
+      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+      : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300';
+    const rowsHtml = withBal.length
+      ? withBal.map(({ tx: t, runningBalance }: any) => {
+          const isIn = t.type === 'in';
+          const part = formatTxParticulars(t);
+          return `
+            <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
+                  <p class="text-sm font-bold truncate">${escapeHtml(part || (isIn ? 'Payment Received' : 'Payment Given'))}</p>
+                </div>
+                <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}</p>
+              </div>
+              <div class="text-right shrink-0">
+                <p class="whitespace-nowrap text-sm font-extrabold ${isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</p>
+                <p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>
+              </div>
+            </div>`;
+        }).join('')
+      : `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No entries for this user yet.</div>`;
+
+    return `
+      <div class="space-y-2.5">
+        <button type="button" onclick="closePartyLedger('${kind}')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
+          Back to ${meta.title}
+        </button>
+
+        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+          <div class="flex items-center gap-3">
+            <span class="w-11 h-11 rounded-2xl ${avatarCls} flex items-center justify-center text-base font-extrabold shrink-0">${escapeHtml(party.name.trim().charAt(0).toUpperCase())}</span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-base font-extrabold truncate">${escapeHtml(party.name)}</h3>
+                <span class="px-2 py-0.5 rounded-full text-[9px] font-bold ${avatarCls} shrink-0">${meta.singular}</span>
+              </div>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(party.email || 'No Gmail on record')}${party.lastDate ? ` • Last: ${escapeHtml(party.lastDate)}` : ''}</p>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entries</p>
+              <p class="text-sm font-extrabold mt-0.5">${party.entries} <span class="text-[10px] font-semibold text-slate-400">(${party.inCount} in / ${party.outCount} out)</span></p>
+            </div>
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Received</p>
+              <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalIn)}</p>
+            </div>
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Given</p>
+              <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalOut)}</p>
+            </div>
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Net Balance</p>
+              <p class="text-sm font-extrabold mt-0.5 ${party.net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatINR(party.net)}</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between px-1">
+          <p class="text-xs font-extrabold uppercase tracking-wider text-slate-400">User Ledger</p>
+          <span class="text-[10px] font-bold text-slate-400">${withBal.length} entries • Read only</span>
+        </div>
+
+        ${rowsHtml}
+      </div>`;
+  }
+
+  function renderParties(kind: PartyKind) {
+    const meta = PARTY_META[kind];
+    const parties = getPartiesByKind(kind);
+    const badgeCls = `px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${parties.length ? meta.badgeActive : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`;
+    document.querySelectorAll(`[data-${kind}-count]`).forEach(el => {
+      const node = el as HTMLElement;
+      node.textContent = String(parties.length);
+      node.className = badgeCls;
+    });
+    const navBase = 'drawer-btn w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition';
+    const navIdle = 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800';
+    const navActive = kind === 'buyers'
+      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+      : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300';
+    document.querySelectorAll(`[data-view="${kind}"]`).forEach(el => {
+      const btn = el as HTMLElement;
+      const active = currentView === kind;
+      btn.className = `${navBase} ${active ? navActive : navIdle}`;
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    const setText = (id: string, value: string) => {
+      const el = document.getElementById(id); if (el) el.textContent = value;
+    };
+    setText(`${kind}-kpi-users`, String(parties.length));
+    setText(`${kind}-kpi-entries`, String(parties.reduce((s, p) => s + p.kindEntries, 0)));
+    setText(`${kind}-kpi-total`, formatINR(parties.reduce((s, p) => s + p.totalKind, 0)));
+
+    const container = document.getElementById(`${kind}-list`);
+    if (!container) return;
+    const searchEl = document.getElementById(`${kind}-search`) as HTMLInputElement | null;
+    const q = ((searchEl && searchEl.value) || '').toLowerCase().trim();
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+
+    const selectedKey = activePartyKey[kind];
+    if (selectedKey) {
+      const party = parties.find(p => p.key === selectedKey);
+      if (party) {
+        container.innerHTML = renderPartyLedgerHtml(kind, party);
+        return;
+      }
+      activePartyKey[kind] = null;
+    }
+
+    const list = parties.filter(p => !q || `${p.name} ${p.email}`.toLowerCase().includes(q));
+    if (!list.length) {
+      const hint = q
+        ? `No matching ${meta.title.toLowerCase()} found.`
+        : `No ${meta.singular.toLowerCase()}s yet. ${meta.title} appear here from ${meta.type === 'in' ? 'Input (Received)' : 'Output (Given)'} entries.`;
+      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${escapeHtml(hint)}</div>`;
+      return;
+    }
+    const avatarCls = kind === 'buyers'
+      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+      : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300';
+    const amountCls = kind === 'buyers'
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : 'text-rose-600 dark:text-rose-400';
+    container.innerHTML = list.map(p => `
+      <div onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <span class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml(p.name.trim().charAt(0).toUpperCase())}</span>
+          <div class="min-w-0">
+            <p class="text-sm font-bold truncate">${escapeHtml(p.name)}</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(p.email || p.lastDate || '—')}${p.email && p.lastDate ? ` • ${escapeHtml(p.lastDate)}` : ''}</p>
+          </div>
+        </div>
+        <div class="text-right shrink-0">
+          <p class="whitespace-nowrap text-sm font-extrabold ${amountCls}">${formatINR(p.totalKind)}</p>
+          <p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">${p.kindEntries} ${p.kindEntries === 1 ? 'entry' : 'entries'} • Net ${formatINR(p.net)}</p>
+        </div>
+      </div>`).join('');
+  }
+  function openPartyLedger(kind: PartyKind, key: string) {
+    activePartyKey[kind] = String(key || '');
+    renderParties(kind);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function closePartyLedger(kind: PartyKind) {
+    activePartyKey[kind] = null;
+    renderParties(kind);
+  }
+
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, removeDevice, syncNowFromCloud });
+
+  // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
+  const runHandler = (el: Element | null, attr: string, event: Event) => {
+    const target = (el as HTMLElement | null)?.closest?.('[' + attr + ']') as HTMLElement | null;
+    if (!target) return false;
+    const code = target.getAttribute(attr);
+    if (!code) return false;
+    event.preventDefault?.();
+    try {
+      // eslint-disable-next-line no-new-func
+      const fn = new Function('event', code);
+      fn.call(target, event);
+    } catch (err) {
+      console.error('Handler error', attr, code, err);
+    }
+    return true;
+  };
+  const onClick = (e: Event) => {
+    runHandler(e.target as Element, 'data-onclick', e);
+  };
+  const onSubmit = (e: Event) => runHandler(e.target as Element, 'data-onsubmit', e);
+  const onInput = (e: Event) => runHandler(e.target as Element, 'data-oninput', e);
+  const onChange = (e: Event) => runHandler(e.target as Element, 'data-onchange', e);
+  const onFocusOut = (e: Event) => runHandler(e.target as Element, 'data-onblur', e);
+  document.addEventListener('click', onClick);
+  document.addEventListener('submit', onSubmit);
+  document.addEventListener('input', onInput);
+  document.addEventListener('change', onChange);
+  document.addEventListener('focusout', onFocusOut);
+  Object.defineProperty(window, 'currentLedgerProdId', { get() { return currentLedgerProdId; }, configurable: true });
+
+  function updateApprovalsBadge(items: any[]) {
+    const badge = document.getElementById('approvals-badge');
+    if (!badge) return;
+    const pending = (Array.isArray(items) ? items : []).filter((a) => a?.status === 'pending').length;
+    badge.textContent = pending > 99 ? '99+' : String(pending);
+    badge.classList.toggle('hidden', pending === 0);
+    badge.classList.toggle('inline-flex', pending > 0);
+  }
+  function startApprovalsWebSocket() {
+    if (!isSupabaseConfigured()) {
+      useKhataStore.getState().setApprovalsWsStatus('disconnected');
+      return null;
+    }
+    fetchApprovalsFromCloud()
+      .then((rows) => {
+        useKhataStore.getState().setApprovals(rows);
+        updateApprovalsBadge(rows);
+      })
+      .catch((err) => console.warn('Approvals load failed:', err?.message || err));
+    return subscribeApprovalsRealtime(
+      (payload) => {
+        const store = useKhataStore.getState();
+        if (payload.event === 'DELETE' && payload.id) {
+          store.removeApproval(payload.id);
+        } else if (payload.event === 'UPSERT' && payload.item) {
+          const isNewPending =
+            payload.item.status === 'pending' &&
+            !store.approvals.some((a) => a.id === payload.item!.id);
+          store.upsertApproval(payload.item);
+          if (isNewPending) {
+            showToast(`New approval request: ${payload.item.title}`, 'info');
+          }
+        }
+        updateApprovalsBadge(useKhataStore.getState().approvals);
+      },
+      (wsStatus) => {
+        useKhataStore.getState().setApprovalsWsStatus(wsStatus);
+      }
+    );
+  }
+
+  loadState();
+  state.theme = 'light';
+  applyTheme();
+  enterApp(false);
+  updateSyncStatusUI(isSupabaseConfigured() ? 'syncing' : 'idle');
+  syncSupabaseSession();
+  tryCloudLoad(false);
+  const realtimeChannel = startRealtimeSync();
+  const approvalsChannel = startApprovalsWebSocket();
+  const unsubStore = useKhataStore.subscribe((st) => {
+    updateSyncStatusUI(st.syncStatus);
+    updateApprovalsBadge(st.approvals);
+  });
+  return { getState: () => state, cleanup: () => { (window as any).__denapawnaInitialized = false; try { billQrCleanup?.(); } catch {} try { unsubStore(); } catch {} try { realtimeChannel?.unsubscribe?.(); } catch {} try { approvalsChannel?.unsubscribe?.(); } catch {} try { document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit); document.removeEventListener('input', onInput); document.removeEventListener('change', onChange); document.removeEventListener('focusout', onFocusOut); } catch {} } };
+}
+

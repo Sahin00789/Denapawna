@@ -1,0 +1,32 @@
+export default function BusinessWizardModal() {
+  return (
+    <>
+      {/* ================= MODAL: BUSINESS SETUP WIZARD ================= */}
+        <div id="business-wizard-modal" className="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/60 backdrop-blur-md p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-sm sm:max-w-md lg:max-w-xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden fade-in">
+            <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold leading-tight">Business Setup Wizard</h3>
+                <p className="text-[11px] text-emerald-100">Do you have a business?</p>
+              </div>
+              <button type="button" data-onclick="closeModal('business-wizard-modal')" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none">&times;</button>
+            </div>
+            <div id="bw-step-1" className="p-5 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">If you run a shop or business, we will enable <b>Output entries</b> and <b>Stock &amp; Inventory</b>. Otherwise, you can keep it simple with personal Input entries only.</p>
+              <button type="button" data-onclick="showBusinessWizardStep(2)" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">Yes, Set Up My Business</button>
+              <button type="button" data-onclick="setNoBusinessMode()" className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">No, Personal Use Only</button>
+            </div>
+            <form id="bw-step-2" data-onsubmit="completeBusinessWizard(event)" className="p-5 space-y-3 hidden">
+              <input id="bw-name" type="text" required placeholder="Shop / Business Name" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <input id="bw-phone" type="text" placeholder="Business Phone" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <input id="bw-address" type="text" placeholder="Address / Location" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <div className="pt-1 flex gap-2">
+                <button type="button" data-onclick="showBusinessWizardStep(1)" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Back</button>
+                <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">Enable Features</button>
+              </div>
+            </form>
+          </div>
+        </div>
+    </>
+  );
+}

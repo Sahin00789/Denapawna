@@ -1,0 +1,127 @@
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { AuthProvider, clearOAuthParamsInUrl, hasOAuthCallbackParams, useAuth } from './context/AuthContext';
+import { fetchKhataStateFromCloud, isSupabaseConfigured } from './lib/supabase';
+import { useKhataStore } from './store/useKhataStore';
+
+const PublicWorkspace = lazy(() => import('./workspaces/public/PublicWorkspace'));
+const BillWorkspace = lazy(() => import('./workspaces/public/BillWorkspace'));
+const AuthWorkspace = lazy(() => import('./workspaces/auth/AuthWorkspace'));
+const DashboardWorkspace = lazy(() => import('./workspaces/dashboard/DashboardWorkspace'));
+
+function resolveWorkspace(pathname: string) {
+  if (pathname === '/bill' || pathname.startsWith('/bill/')) return 'bill';
+  if (pathname.startsWith('/auth')) return 'auth';
+  if (pathname.startsWith('/dashboard') || pathname.startsWith('/app')) return 'dashboard';
+  if (
+    pathname === '/' ||
+    pathname.startsWith('/about') ||
+    pathname.startsWith('/terms') ||
+    pathname.startsWith('/privacy') ||
+    pathname.startsWith('/marketing')
+  ) {
+    return 'public';
+  }
+  return 'public';
+}
+
+function AppLoader({ label = 'Loading...' }: { label?: string }) {
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 text-slate-500">
+      <div className="w-8 h-8 rounded-full border-2 border-emerald-200 border-t-emerald-600 animate-spin" />
+      <p className="text-xs font-semibold">{label}</p>
+    </div>
+  );
+}
+
+function AppRoutes() {
+  const { user, loading, isConfigured } = useAuth();
+  const setSyncStatus = useKhataStore((s) => s.setSyncStatus);
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = (to: string, replace = true) => {
+    if (replace) window.history.replaceState({}, document.title, to);
+    else window.history.pushState({}, document.title, to);
+    setPathname(to);
+  };
+
+  const oauthCallback = hasOAuthCallbackParams();
+  const workspace = resolveWorkspace(pathname);
+
+  useEffect(() => {
+    if (loading) return;
+
+    // Returned from Google OAuth (whether Supabase redirected to / or /dashboard)
+    if (oauthCallback) {
+      if (user) {
+        clearOAuthParamsInUrl('/dashboard');
+        setPathname('/dashboard');
+      } else if (window.location.search.includes('error_description=')) {
+        clearOAuthParamsInUrl('/auth');
+        setPathname('/auth');
+      }
+      return;
+    }
+
+    // Authenticated user on /auth -> go straight to /dashboard
+    if (workspace === 'auth' && user) {
+      navigate('/dashboard', true);
+      return;
+    }
+
+    // Unauthenticated user on /dashboard -> redirect to /auth
+    if (workspace === 'dashboard' && isConfigured && !user) {
+      navigate('/auth', true);
+    }
+  }, [loading, user, workspace, isConfigured, oauthCallback]);
+
+  useQuery({
+    queryKey: ['khata-cloud-state'],
+    queryFn: async () => {
+      setSyncStatus('syncing');
+      const data = await fetchKhataStateFromCloud();
+      setSyncStatus('synced');
+      return data;
+    },
+    enabled: isSupabaseConfigured() && workspace === 'dashboard' && Boolean(user),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  // Avoid flashing login or home page while resolving session or OAuth redirect
+  if (loading && (workspace === 'dashboard' || workspace === 'auth' || oauthCallback)) {
+    return <AppLoader label={oauthCallback ? 'Signing you in...' : 'Checking session...'} />;
+  }
+  if (oauthCallback && user) {
+    return <AppLoader label="Redirecting to dashboard..." />;
+  }
+  if (workspace === 'auth' && user) {
+    return <AppLoader label="Opening dashboard..." />;
+  }
+  if (workspace === 'dashboard' && isConfigured && !user) {
+    return <AppLoader label="Redirecting to sign in..." />;
+  }
+
+  return (
+    <Suspense fallback={<AppLoader />}>
+      {workspace === 'public' && <PublicWorkspace />}
+      {workspace === 'bill' && <BillWorkspace />}
+      {workspace === 'auth' && <AuthWorkspace />}
+      {workspace === 'dashboard' && <DashboardWorkspace />}
+    </Suspense>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AppRoutes />
+    </AuthProvider>
+  );
+}

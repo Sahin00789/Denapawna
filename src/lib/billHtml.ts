@@ -1,0 +1,178 @@
+import { amountInWordsINR, escapeHtml, formatBillDate, formatINR, getInvoiceNumber, type BillSnapshot } from './bills';
+
+export interface BillSheetOptions {
+  verifyCode: string;
+  fullUrl: string;
+}
+
+export function getBillTotals(bill: BillSnapshot) {
+  const subtotal = Number(bill.amount || 0);
+  const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
+  let grandTotal = subtotal;
+  let taxHtml = '';
+  if (tax.enabled && Number(tax.rate) > 0) {
+    if (tax.mode === 'exclusive') {
+      const taxAmt = subtotal * (Number(tax.rate) / 100);
+      grandTotal = subtotal + taxAmt;
+      taxHtml = `<div class="flex justify-between text-slate-600 dark:text-slate-300"><span>${escapeHtml(tax.label)} (${tax.rate}%)</span><span class="font-semibold">${formatINR(taxAmt)}</span></div>`;
+    } else {
+      const taxAmt = subtotal - (subtotal / (1 + Number(tax.rate) / 100));
+      taxHtml = `<div class="flex justify-between text-slate-500"><span>Includes ${escapeHtml(tax.label)} (${tax.rate}%)</span><span>${formatINR(taxAmt)}</span></div>`;
+    }
+  }
+  return { subtotal, grandTotal, taxHtml };
+}
+
+/** Renders the exact same bill sheet for the dashboard modal and the public verification page. */
+export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): string {
+  const isIn = bill.type === 'in';
+  const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
+  const { subtotal, grandTotal, taxHtml } = getBillTotals(bill);
+  const docTitle = tax.enabled ? 'TAX INVOICE' : (isIn ? 'RECEIPT' : 'PAYMENT VOUCHER');
+  const invNo = getInvoiceNumber(bill);
+  const formattedDate = formatBillDate(bill.date);
+  const itemsList = Array.isArray(bill.items) && bill.items.length > 0
+    ? bill.items
+    : [];
+  const totalQty = itemsList.reduce((s, it) => s + Number(it.qty || 0), 0);
+  const itemsRows = itemsList.length > 0
+    ? itemsList.map((it, idx) => {
+        const qty = Number(it.qty || 0);
+        const rate = Number(it.price || 0);
+        return `<tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800">
+          <td class="py-2.5 pl-2.5 pr-1 text-slate-400 font-semibold">${idx + 1}</td>
+          <td class="py-2.5 pr-2 font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(it.itemName)}</td>
+          <td class="py-2.5 px-1.5 text-center text-slate-600 dark:text-slate-300 whitespace-nowrap">${qty}${it.unit ? ` <span class="text-[10px] text-slate-400">${escapeHtml(it.unit)}</span>` : ''}</td>
+          <td class="py-2.5 px-1.5 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">${formatINR(rate)}</td>
+          <td class="py-2.5 pl-2 pr-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(rate * qty)}</td>
+        </tr>`;
+      }).join('')
+    : `<tr class="border-t border-slate-100 dark:border-slate-800">
+        <td class="py-2.5 pl-2.5 pr-1 text-slate-400 font-semibold">1</td>
+        <td class="py-2.5 pr-2 font-semibold text-slate-700 dark:text-slate-200" colspan="3">General ${isIn ? 'Payment Received' : 'Payment Given'}</td>
+        <td class="py-2.5 pl-2 pr-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(subtotal)}</td>
+      </tr>`;
+
+  const paymentsList = Array.isArray(bill.payments) ? bill.payments.filter((p) => Number(p.amount) > 0) : [];
+  const paymentBadgesHtml = paymentsList.length > 1
+    ? paymentsList.map((p) => `<div class="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"><span class="font-bold text-slate-700 dark:text-slate-200">${escapeHtml(p.mode)}</span><span class="font-extrabold text-slate-900 dark:text-white">${formatINR(p.amount)}</span></div>`).join('')
+    : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200">${escapeHtml(bill.mode || 'Cash')}</span>`;
+
+  const paise = Math.round((grandTotal - Math.floor(grandTotal)) * 100);
+  const wordsText = `Rupees ${amountInWordsINR(grandTotal)}${paise > 0 ? ` and ${amountInWordsINR(paise)} Paise` : ''} Only`;
+
+  return `
+    <div class="bill-sheet rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 shadow-sm">
+      <div class="h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600"></div>
+
+      <div class="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+        <div class="min-w-0 space-y-0.5">
+          <h4 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">${escapeHtml(bill.business?.name || 'Denapawna')}</h4>
+          ${bill.business?.address ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(bill.business.address)}</p>` : ''}
+          ${bill.business?.phone ? `<p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(bill.business.phone)}</p>` : ''}
+          ${tax.enabled && tax.number ? `<p class="inline-block mt-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300">GSTIN: ${escapeHtml(tax.number)}</p>` : ''}
+        </div>
+        <div class="text-right shrink-0 space-y-1">
+          <p class="text-[10px] font-extrabold tracking-[0.16em] text-emerald-700 dark:text-emerald-400">${docTitle}</p>
+          <p class="text-xs font-mono font-extrabold text-slate-800 dark:text-slate-100">#${escapeHtml(invNo)}</p>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider ${isIn ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'}">
+            <span class="w-1.5 h-1.5 rounded-full ${isIn ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
+            ${isIn ? 'Received' : 'Given'}
+          </span>
+        </div>
+      </div>
+
+      <div class="p-4 sm:p-5 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+          <div class="min-w-0 space-y-0.5">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${isIn ? 'Received From' : 'Given To'}</p>
+            <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.party)}</p>
+            ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(bill.partyEmail)}</p>` : ''}
+          </div>
+          <div class="sm:text-right space-y-1.5">
+            <div>
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Date</p>
+              <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
+            </div>
+            <div class="space-y-1">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payment Mode</p>
+              <div class="${paymentsList.length > 1 ? 'space-y-1' : 'flex sm:justify-end'}">${paymentBadgesHtml}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead class="bg-slate-50 dark:bg-slate-800/80">
+                <tr class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <th class="py-2 pl-2.5 pr-1 text-left w-7">#</th>
+                  <th class="py-2 pr-2 text-left">Item</th>
+                  <th class="py-2 px-1.5 text-center">Qty</th>
+                  <th class="py-2 px-1.5 text-right">Rate</th>
+                  <th class="py-2 pl-2 pr-2.5 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>${itemsRows}</tbody>
+              ${itemsList.length > 0 ? `<tfoot class="bg-slate-50/80 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-500">
+                <tr>
+                  <td class="py-1.5 pl-2.5 pr-2" colspan="2">${itemsList.length} ${itemsList.length === 1 ? 'item' : 'items'}</td>
+                  <td class="py-1.5 px-1.5 text-center">Total Qty: ${totalQty}</td>
+                  <td class="py-1.5 pl-2 pr-2.5 text-right" colspan="2"></td>
+                </tr>
+              </tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+          <div class="space-y-2 order-2 sm:order-1">
+            <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+              <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
+              <p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-snug mt-0.5">${escapeHtml(wordsText)}</p>
+            </div>
+            ${bill.notes ? `<div class="p-2.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/40 text-[11px] text-slate-700 dark:text-slate-200"><span class="font-extrabold text-amber-700 dark:text-amber-300">Note:</span> ${escapeHtml(bill.notes)}</div>` : ''}
+          </div>
+          <div class="order-1 sm:order-2 space-y-1.5">
+            <div class="flex justify-between text-slate-600 dark:text-slate-300 px-1">
+              <span>Subtotal</span>
+              <span class="font-semibold">${formatINR(subtotal)}</span>
+            </div>
+            ${taxHtml ? `<div class="px-1">${taxHtml}</div>` : ''}
+            <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between gap-2 shadow-sm">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider">Grand Total</span>
+              <span class="text-base sm:text-lg font-extrabold">${formatINR(grandTotal)}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- QR AUTHENTICITY / GENUINENESS CHECK -->
+        <div class="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/20 p-3 flex items-center gap-3">
+          <div id="bill-qr" class="w-[116px] h-[116px] shrink-0 rounded-xl bg-white p-1.5 border border-emerald-100 flex items-center justify-center"></div>
+          <div class="min-w-0 flex-1 space-y-1 text-[10px]">
+            <p class="font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">Scan QR to verify genuineness</p>
+            <p class="text-slate-600 dark:text-slate-300">Bill ID: <span class="font-mono font-bold text-slate-900 dark:text-white">${escapeHtml(bill.billId)}</span></p>
+            <p class="text-slate-600 dark:text-slate-300">Verify Code: <span class="font-mono font-bold text-emerald-700 dark:text-emerald-400">${escapeHtml(opts.verifyCode)}</span></p>
+            <p class="text-slate-500 dark:text-slate-400 break-all leading-tight">${escapeHtml(opts.fullUrl)}</p>
+          </div>
+        </div>
+
+        <div class="pt-5 grid grid-cols-2 gap-6 text-[10px] text-slate-400">
+          <div class="pt-6 border-t border-dashed border-slate-300 dark:border-slate-700">
+            <p class="font-semibold text-slate-500 dark:text-slate-400">Receiver&apos;s Signature</p>
+          </div>
+          <div class="pt-6 border-t border-dashed border-slate-300 dark:border-slate-700 text-right">
+            <p class="font-semibold text-slate-500 dark:text-slate-400">For ${escapeHtml(bill.business?.name || 'Denapawna')}</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+        <p class="text-[10px] font-medium text-slate-500 dark:text-slate-400">Thank you for your business!</p>
+        <div class="inline-flex items-center gap-1.5 text-[10px] text-slate-400 shrink-0">
+          <span>Powered by</span>
+          <img src="/logo-banner.webp" alt="Denapawna" class="h-3.5 object-contain opacity-85" />
+        </div>
+      </div>
+    </div>`;
+}
