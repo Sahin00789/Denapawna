@@ -130,6 +130,11 @@ body { margin: 0; }
   display: none !important;
 }
 
+/* Logout + Install App sit side by side; installed PWA hides Install App so Logout fills the row */
+[data-pwa-action-row]:has([data-install-app-btn].hidden) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* ---------------- MODALS (OPEN & CLOSE) ---------------- */
 [id$="-modal"]:not(.hidden) {
   animation: backdropIn 0.18s ease-out both;

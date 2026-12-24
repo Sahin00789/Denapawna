@@ -159,7 +159,7 @@ export default function PwaManager() {
   // Expose install trigger & toggle drawer/sidenav buttons
   useEffect(() => {
     (window as any).installPwaApp = triggerInstall;
-    const canInstallFromMenu = !installed && (Boolean(deferredPrompt) || isIosSafari());
+    const canInstallFromMenu = !installed && !isStandaloneMode() && (Boolean(deferredPrompt) || isIosSafari());
     const syncButtons = () => {
       document.querySelectorAll('[data-install-app-btn]').forEach((el) => {
         el.classList.toggle('hidden', !canInstallFromMenu);
