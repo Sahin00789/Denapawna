@@ -99,14 +99,18 @@ body { margin: 0; }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-@keyframes dropdownPop {
-  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
 @keyframes syncPulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(1.35); }
+}
+
+@keyframes qrScanLine {
+  0%, 100% { top: 18%; }
+  50% { top: 80%; }
+}
+
+.qr-scan-line {
+  animation: qrScanLine 2s ease-in-out infinite;
 }
 
 /* ---------------- UTILITY CLASSES ---------------- */
@@ -250,12 +254,7 @@ button:active:not(:disabled),
   transform: scale(0.988);
 }
 
-/* ---------------- DROPDOWN & FAB ---------------- */
-#user-picker-modal:not(.hidden) > div {
-  animation: dropdownPop 0.18s var(--ease-out-expo) both;
-  transform-origin: top center;
-}
-
+/* ---------------- FAB ---------------- */
 #fab-add:not(.hidden) {
   animation: fabPopIn 0.28s var(--ease-out-expo) both;
 }

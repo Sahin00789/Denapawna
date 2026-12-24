@@ -4,6 +4,7 @@ import { isSupabaseConfigured, isCloudTableMissing, isProfilesTableMissing, save
 import { ensureBillRecord, escapeHtml, formatINR, formatBillDate, getBillId, getBillUrl, getInvoiceNumber, verifyBillRecord } from '../../../lib/bills';
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
+import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
 
 export function initDashboard(): { getState: () => any; cleanup: () => void } | undefined {
   if ((window as any).__denapawnaInitialized) return;
@@ -31,6 +32,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let cloudSaveTimer = null;
   let lastSyncError = '';
   let billQrCleanup: (() => void) | undefined;
+  let userQrCleanup: (() => void) | undefined;
+  let scannedUserResult: { name: string; email: string; isRegistered: boolean } | null = null;
 
   const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
   const nameFromEmail = (email) => {
@@ -606,7 +609,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     syncTxAmount();
   }
 
-  // USER PICKER (REGISTERED + NON-REGISTERED)
+  // USER LOOKUP (REGISTERED + NON-REGISTERED)
   const isValidEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || ''));
   const GMAIL_DOMAIN = '@gmail.com';
   const parseGmailLocalPart = (raw: string): { ok: boolean; local: string; email: string; error?: string } => {
@@ -772,119 +775,142 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!currentParsed.ok || currentParsed.email !== email) {
       return { ok: false };
     }
-    if (nameEl) nameEl.value = resolved.name;
+    const prevName = String(nameEl?.value || '').trim();
+    const finalName = !resolved.isRegistered && prevName ? prevName : resolved.name;
+    if (nameEl) nameEl.value = finalName;
     if (regEl) regEl.value = resolved.isRegistered ? 'true' : 'false';
     if (resolved.isRegistered) renderEmailLookupStatus(statusEl, 'registered', resolved.name);
-    else renderEmailLookupStatus(statusEl, 'unregistered', resolved.email);
-    return { ok: true, ...resolved };
+    else renderEmailLookupStatus(statusEl, 'unregistered', finalName !== resolved.email ? `${finalName} • ${resolved.email}` : resolved.email);
+    return { ok: true, name: finalName, email: resolved.email, isRegistered: resolved.isRegistered };
+  }
+  const userSuggestionBlurTimers: Record<'tx' | 'observer', ReturnType<typeof setTimeout> | null> = { tx: null, observer: null };
+  function getUserSuggestions(mode: 'tx' | 'observer', rawQuery: string): Array<{ name: string; email: string; isRegistered: boolean }> {
+    const q = String(rawQuery || '').trim().toLowerCase().replace(/@gmail\.com$/i, '');
+    if (!q) return [];
+    const excludeSelf = mode === 'tx' ? getSelfEmail() : '';
+    const map = new Map<string, { name: string; email: string; isRegistered: boolean }>();
+    getRegisteredUserMap().forEach((u, email) => {
+      if (excludeSelf && email === excludeSelf) return;
+      map.set(email, { name: u.name, email, isRegistered: true });
+    });
+    const addNonReg = (name?: string, email?: string) => {
+      const e = String(email || '').trim().toLowerCase();
+      if (!e || (excludeSelf && e === excludeSelf) || !isValidEmail(e) || map.has(e)) return;
+      const n = String(name || '').trim() || nameFromEmail(e);
+      map.set(e, { name: n, email: e, isRegistered: false });
+    };
+    (Array.isArray(state.contacts) ? state.contacts : []).forEach(c => addNonReg(c?.name, c?.email));
+    (Array.isArray(state.parties) ? state.parties : []).forEach(p => addNonReg(p?.name, p?.email));
+    (Array.isArray(state.transactions) ? state.transactions : []).forEach(t => addNonReg(t?.party, t?.partyEmail));
+    (Array.isArray(state.observers) ? state.observers : []).forEach(o => addNonReg(o?.name, o?.contact));
+    const matches = Array.from(map.values()).filter(u => {
+      const local = u.email.split('@')[0] || '';
+      return u.name.toLowerCase().includes(q) || local.includes(q) || u.email.includes(q);
+    });
+    const rank = (u: { name: string; email: string; isRegistered: boolean }) => {
+      const local = u.email.split('@')[0] || '';
+      if (local === q) return 0;
+      if (local.startsWith(q)) return 1;
+      if (u.name.toLowerCase().startsWith(q)) return 2;
+      return 3;
+    };
+    matches.sort((a, b) => rank(a) - rank(b) || Number(b.isRegistered) - Number(a.isRegistered) || a.name.localeCompare(b.name));
+    return matches.slice(0, 6);
+  }
+  function hideUserSuggestions(mode: 'tx' | 'observer') {
+    const el = document.getElementById(mode === 'tx' ? 'tx-party-suggestions' : 'obs-user-suggestions');
+    if (!el) return;
+    el.className = 'hidden';
+    el.innerHTML = '';
+  }
+  function renderUserSuggestions(mode: 'tx' | 'observer') {
+    const inputEl = document.getElementById(mode === 'tx' ? 'tx-party-email' : 'obs-contact') as HTMLInputElement | null;
+    const listEl = document.getElementById(mode === 'tx' ? 'tx-party-suggestions' : 'obs-user-suggestions');
+    if (!inputEl || !listEl) return;
+    const raw = String(inputEl.value || '').trim();
+    if (!raw) { hideUserSuggestions(mode); return; }
+    const matches = getUserSuggestions(mode, raw);
+    const parsed = parseGmailLocalPart(raw);
+    const isSelfBlocked = mode === 'tx' && parsed.ok && isSelfEmail(parsed.email);
+    const hasExactMatch = parsed.ok && matches.some(m => m.email === parsed.email);
+    const showUseTyped = parsed.ok && !hasExactMatch && !isSelfBlocked;
+    if (!matches.length && !showUseTyped) { hideUserSuggestions(mode); return; }
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    const rows = matches.map(u => `
+      <button type="button" onmousedown="event.preventDefault()" onclick="selectUserSuggestion(${jsArg(mode)}, ${jsArg(u.name)}, ${jsArg(u.email)}, ${u.isRegistered ? 'true' : 'false'})" class="w-full text-left px-3 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2.5 transition cursor-pointer">
+        <span class="w-7 h-7 rounded-full ${u.isRegistered ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'} text-[11px] font-extrabold flex items-center justify-center shrink-0">${escapeHtml((u.name || u.email).trim().charAt(0).toUpperCase())}</span>
+        <span class="min-w-0 flex-1">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span class="block text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(u.name)}</span>
+            <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${u.isRegistered ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'}">${u.isRegistered ? 'Registered' : 'Not Registered'}</span>
+          </span>
+          <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(u.email)}</span>
+        </span>
+      </button>`).join('');
+    const useTypedRow = showUseTyped ? `
+      <button type="button" onmousedown="event.preventDefault()" onclick="selectUserSuggestion(${jsArg(mode)}, ${jsArg(parsed.email)}, ${jsArg(parsed.email)}, false)" class="w-full text-left px-3 py-2 border-t border-slate-100 dark:border-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center gap-2.5 transition cursor-pointer">
+        <span class="w-7 h-7 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-xs font-extrabold flex items-center justify-center shrink-0">+</span>
+        <span class="min-w-0 flex-1">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span class="block text-xs font-bold text-slate-800 dark:text-slate-100 truncate">Use ${escapeHtml(parsed.email)}</span>
+            <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">Not Registered</span>
+          </span>
+        </span>
+      </button>` : '';
+    listEl.className = 'rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden max-h-56 overflow-y-auto';
+    listEl.innerHTML = rows + useTypedRow;
+  }
+  function selectUserSuggestion(mode: 'tx' | 'observer', name: string, email: string, isRegistered: boolean) {
+    if (userSuggestionBlurTimers[mode]) {
+      clearTimeout(userSuggestionBlurTimers[mode]!);
+      userSuggestionBlurTimers[mode] = null;
+    }
+    applySelectedUser(mode, name, email, isRegistered);
+    hideUserSuggestions(mode);
   }
   function onTxPartyEmailInput() {
+    if (userSuggestionBlurTimers.tx) { clearTimeout(userSuggestionBlurTimers.tx); userSuggestionBlurTimers.tx = null; }
     stripPastedGmailSuffix(document.getElementById('tx-party-email') as HTMLInputElement | null);
     const nameEl = document.getElementById('tx-party') as HTMLInputElement | null;
     const regEl = document.getElementById('tx-party-registered') as HTMLInputElement | null;
     if (nameEl) nameEl.value = '';
     if (regEl) regEl.value = 'false';
     renderEmailLookupStatus(document.getElementById('tx-party-status'), 'hidden');
+    renderUserSuggestions('tx');
   }
   function onTxPartyEmailBlur() {
-    const emailEl = document.getElementById('tx-party-email') as HTMLInputElement | null;
-    if (!String(emailEl?.value || '').trim()) {
-      onTxPartyEmailInput();
-      return;
-    }
-    void resolveUserEmailField({
-      emailInputId: 'tx-party-email',
-      nameInputId: 'tx-party',
-      registeredInputId: 'tx-party-registered',
-      statusId: 'tx-party-status',
-      excludeSelf: true,
-    });
+    if (userSuggestionBlurTimers.tx) clearTimeout(userSuggestionBlurTimers.tx);
+    userSuggestionBlurTimers.tx = setTimeout(() => {
+      userSuggestionBlurTimers.tx = null;
+      hideUserSuggestions('tx');
+      const emailEl = document.getElementById('tx-party-email') as HTMLInputElement | null;
+      if (!String(emailEl?.value || '').trim()) {
+        onTxPartyEmailInput();
+        return;
+      }
+      void resolveUserEmailField({
+        emailInputId: 'tx-party-email',
+        nameInputId: 'tx-party',
+        registeredInputId: 'tx-party-registered',
+        statusId: 'tx-party-status',
+        excludeSelf: true,
+      });
+    }, 150);
   }
   function clearSelectedTxParty() {
+    if (userSuggestionBlurTimers.tx) { clearTimeout(userSuggestionBlurTimers.tx); userSuggestionBlurTimers.tx = null; }
     const partyEl = document.getElementById('tx-party') as HTMLInputElement | null;
     const emailEl = document.getElementById('tx-party-email') as HTMLInputElement | null;
     const regEl = document.getElementById('tx-party-registered') as HTMLInputElement | null;
     if (partyEl) partyEl.value = '';
     if (emailEl) emailEl.value = '';
     if (regEl) regEl.value = 'false';
+    hideUserSuggestions('tx');
     renderEmailLookupStatus(document.getElementById('tx-party-status'), 'hidden');
   }
 
-  // USER SELECTION MODAL: REGISTERED + NON-REGISTERED USERS
-  let userPickerMode: 'tx' | 'observer' = 'tx';
-  function getNonRegisteredUserMap(excludeEmails: Set<string>): Map<string, { name: string; email: string }> {
-    const map = new Map<string, { name: string; email: string }>();
-    const add = (name?: string, email?: string) => {
-      const e = String(email || '').trim().toLowerCase();
-      const n = String(name || '').trim();
-      if (!e || !n || excludeEmails.has(e) || !isValidEmail(e)) return;
-      if (!map.has(e)) map.set(e, { name: n, email: e });
-    };
-    (Array.isArray(state.contacts) ? state.contacts : []).forEach(c => add(c?.name, c?.email));
-    (Array.isArray(state.parties) ? state.parties : []).forEach(p => add(p?.name, p?.email));
-    (Array.isArray(state.transactions) ? state.transactions : []).forEach(t => add(t?.party, t?.partyEmail));
-    (Array.isArray(state.observers) ? state.observers : []).forEach(o => add(o?.name, o?.contact));
-    return map;
-  }
-  function renderUserPicker() {
-    const q = ((document.getElementById('user-picker-search') as HTMLInputElement | null)?.value || '').toLowerCase().trim();
-    const exclude = new Set<string>();
-    if (userPickerMode === 'tx') {
-      const self = getSelfEmail();
-      if (self) exclude.add(self);
-    }
-    const regMap = new Map(getRegisteredUserMap());
-    exclude.forEach(e => regMap.delete(e));
-    const registered = Array.from(regMap.values())
-      .filter(u => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const nonRegistered = Array.from(getNonRegisteredUserMap(new Set([...regMap.keys(), ...exclude])).values())
-      .filter(u => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
-    const rowHtml = (u: { name: string; email: string }, isReg: boolean) => `
-      <button type="button" onclick="selectUserFromPicker(${jsArg(u.name)}, ${jsArg(u.email)}, ${isReg ? 'true' : 'false'})" class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2.5 transition cursor-pointer">
-        <span class="w-8 h-8 rounded-full ${isReg ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'} text-xs font-extrabold flex items-center justify-center shrink-0">${escapeHtml((u.name || u.email).trim().charAt(0).toUpperCase())}</span>
-        <span class="min-w-0 flex-1">
-          <span class="flex items-center gap-1.5 min-w-0">
-            <span class="block text-sm font-bold text-slate-800 dark:text-slate-100 truncate leading-tight">${escapeHtml(u.name)}</span>
-            <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isReg ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'}">${isReg ? 'Registered' : 'Not Registered'}</span>
-          </span>
-          <span class="block text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">${escapeHtml(u.email)}</span>
-        </span>
-      </button>`;
-    const regEl = document.getElementById('user-picker-registered');
-    if (regEl) regEl.innerHTML = registered.length
-      ? registered.map(u => rowHtml(u, true)).join('')
-      : `<p class="px-3 py-2 text-[11px] text-slate-400">${q ? 'No matching registered users.' : 'No registered users yet.'}</p>`;
-    const unregEl = document.getElementById('user-picker-unregistered');
-    if (unregEl) unregEl.innerHTML = nonRegistered.length
-      ? nonRegistered.map(u => rowHtml(u, false)).join('')
-      : `<p class="px-3 py-2 text-[11px] text-slate-400">${q ? 'No matching non-registered users.' : 'No non-registered users yet. Add one below.'}</p>`;
-    const regCount = document.getElementById('user-picker-registered-count');
-    if (regCount) regCount.textContent = String(registered.length);
-    const unregCount = document.getElementById('user-picker-unregistered-count');
-    if (unregCount) unregCount.textContent = String(nonRegistered.length);
-  }
-  function openUserPicker(mode: 'tx' | 'observer') {
-    userPickerMode = mode;
-    const searchEl = document.getElementById('user-picker-search') as HTMLInputElement | null;
-    if (searchEl) searchEl.value = '';
-    const nameEl = document.getElementById('user-picker-new-name') as HTMLInputElement | null;
-    if (nameEl) nameEl.value = '';
-    const emailEl = document.getElementById('user-picker-new-email') as HTMLInputElement | null;
-    if (emailEl) emailEl.value = '';
-    const titleEl = document.getElementById('user-picker-title');
-    if (titleEl) titleEl.textContent = mode === 'tx' ? 'Select User' : 'Select Observer';
-    renderUserPicker();
-    openModal('user-picker-modal');
-    setTimeout(() => searchEl?.focus(), 50);
-    void refreshRegisteredProfiles().then(() => {
-      if (!document.getElementById('user-picker-modal')?.classList.contains('hidden')) renderUserPicker();
-    });
-  }
-  function selectUserFromPicker(name: string, email: string, isRegistered: boolean) {
-    const isTx = userPickerMode === 'tx';
+  function applySelectedUser(mode: 'tx' | 'observer', name: string, email: string, isRegistered: boolean) {
+    const isTx = mode === 'tx';
     const localPart = String(email || '').replace(/@gmail\.com$/i, '');
     const emailEl = document.getElementById(isTx ? 'tx-party-email' : 'obs-contact') as HTMLInputElement | null;
     const nameEl = document.getElementById(isTx ? 'tx-party' : 'obs-name') as HTMLInputElement | null;
@@ -895,32 +921,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderEmailLookupStatus(
       document.getElementById(isTx ? 'tx-party-status' : 'obs-user-status'),
       isRegistered ? 'registered' : 'unregistered',
-      isRegistered ? name : email,
+      isRegistered ? name : (name && name !== email ? `${name} • ${email}` : email),
     );
-    closeModal('user-picker-modal');
-  }
-  function addNonRegisteredUserFromPicker(e) {
-    e.preventDefault();
-    const emailEl = document.getElementById('user-picker-new-email') as HTMLInputElement | null;
-    const nameEl = document.getElementById('user-picker-new-name') as HTMLInputElement | null;
-    const parsed = parseGmailLocalPart(emailEl?.value || '');
-    if (!parsed.ok) {
-      showToast(parsed.error || 'Enter a valid Gmail username', 'error');
-      emailEl?.focus();
-      return;
-    }
-    const regMap = getRegisteredUserMap();
-    if (regMap.has(parsed.email)) {
-      const hit = regMap.get(parsed.email)!;
-      showToast('This Gmail is already registered — selected from Registered Users');
-      selectUserFromPicker(hit.name, parsed.email, true);
-      return;
-    }
-    const name = String(nameEl?.value || '').trim() || nameFromEmail(parsed.email);
-    upsertContact(name, parsed.email);
-    saveState();
-    selectUserFromPicker(name, parsed.email, false);
-    showToast('Non-registered user added');
   }
 
   function formatTxModes(t: any): string {
@@ -1016,6 +1018,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     const amount = itemsTotal > 0 ? itemsTotal : (splitsTotal > 0 ? splitsTotal : parseFloat((document.getElementById('tx-amount') as HTMLInputElement).value) || 0);
     const date = (document.getElementById('tx-date') as HTMLInputElement).value || todayISO();
+    hideUserSuggestions('tx');
     const resolved = await resolveUserEmailField({
       emailInputId: 'tx-party-email',
       nameInputId: 'tx-party',
@@ -1473,6 +1476,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const initial = String(u.name || u.email || 'U').trim().charAt(0).toUpperCase();
     const devices = getActiveDevicesList();
     const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    const qrUrl = getUserQrUrl(u.email || '');
     const devicesHtml = devices.map((d) => {
       const icon = d.deviceType === 'mobile'
         ? `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>`
@@ -1525,6 +1529,58 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         </div>
       </div>
 
+      <!-- USER QR CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold">Your User QR</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Others can scan this to fetch &amp; select you instantly</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shrink-0">QR ID</span>
+        </div>
+        <div class="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+          <div id="user-qr" class="w-36 h-36 rounded-2xl bg-white p-2 border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
+            ${qrUrl ? '' : '<span class="text-[10px] font-semibold text-slate-400 text-center">Sign in to<br/>generate QR</span>'}
+          </div>
+          <div class="min-w-0 flex-1 space-y-2 text-center sm:text-left">
+            <p class="text-sm font-extrabold truncate">${escapeHtml(u.name || 'User')}</p>
+            <p class="text-xs font-bold text-emerald-700 dark:text-emerald-300 break-all">${escapeHtml(u.email || '—')}</p>
+            <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">Scan with another Denapawna account to add you to a khata entry or observer list without typing your Gmail.</p>
+            <div class="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
+              <button type="button" onclick="copyUserQrLink()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">Copy Link</button>
+              <button type="button" onclick="shareUserQrLink()" class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer">Share</button>
+              <button type="button" onclick="openUserQrScanner('profile')" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition cursor-pointer">Scan User QR</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      ${scannedUserResult ? `
+      <!-- FETCHED USER BY QR -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 shadow-sm p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold">User Fetched by QR</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Resolved from the scanned profile QR</p>
+          </div>
+          <button type="button" onclick="clearScannedUser()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold shrink-0 transition cursor-pointer">Clear</button>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex items-center gap-3 min-w-0">
+          <span class="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml((scannedUserResult.name || scannedUserResult.email).trim().charAt(0).toUpperCase())}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <p class="text-sm font-bold truncate">${escapeHtml(scannedUserResult.name)}</p>
+              <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${scannedUserResult.isRegistered ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'}">${scannedUserResult.isRegistered ? 'Registered' : 'Not Registered'}</span>
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(scannedUserResult.email)}</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="startEntryWithScannedUser()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">Add Entry</button>
+          <button type="button" onclick="addScannedUserAsObserver()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer">Add Observer</button>
+        </div>
+      </div>` : ''}
+
       <!-- LOGGED DEVICES CARD -->
       <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-3">
         <div class="flex items-center justify-between gap-2">
@@ -1538,6 +1594,86 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           ${devicesHtml}
         </div>
       </div>`;
+
+    userQrCleanup?.();
+    userQrCleanup = undefined;
+    if (qrUrl) userQrCleanup = mountUserQr(document.getElementById('user-qr'), qrUrl, 136);
+  }
+
+  // USER QR: SHARE PROFILE IDENTITY & FETCH USERS BY SCANNING
+  function openUserQrScanner() {
+    window.dispatchEvent(new Event(USER_QR_OPEN_EVENT));
+  }
+  async function copyUserQrLink() {
+    const link = getUserQrUrl(state.user?.email || '');
+    if (!link) { showToast('Sign in to generate your QR link', 'error'); return; }
+    try {
+      await navigator.clipboard.writeText(link);
+      showToast('User QR link copied');
+    } catch {
+      showToast('Could not copy link', 'error');
+    }
+  }
+  async function shareUserQrLink() {
+    const link = getUserQrUrl(state.user?.email || '');
+    if (!link) { showToast('Sign in to generate your QR link', 'error'); return; }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `${state.user?.name || 'User'} — Denapawna`, text: 'Scan my Denapawna QR to add me easily', url: link });
+        return;
+      } catch (err) {
+        if ((err as any)?.name === 'AbortError') return;
+      }
+    }
+    await copyUserQrLink();
+  }
+  function clearScannedUser() {
+    scannedUserResult = null;
+    renderUserProfile();
+  }
+  function startEntryWithScannedUser() {
+    if (!scannedUserResult) return;
+    if (isSelfEmail(scannedUserResult.email)) {
+      showToast('You cannot select yourself for this entry', 'error');
+      return;
+    }
+    openActiveLedgerModal();
+    applySelectedUser('tx', scannedUserResult.name, scannedUserResult.email, scannedUserResult.isRegistered);
+  }
+  function addScannedUserAsObserver() {
+    if (!scannedUserResult) return;
+    if (isSelfEmail(scannedUserResult.email)) {
+      showToast('You cannot add yourself as an observer', 'error');
+      return;
+    }
+    openObserverModal();
+    applySelectedUser('observer', scannedUserResult.name, scannedUserResult.email, scannedUserResult.isRegistered);
+  }
+  async function handleUserQrScanned(raw: string, parsedEmail: string | null) {
+    const email = parsedEmail ?? parseUserQrValue(raw);
+    if (!email) {
+      showToast('That QR code does not contain a Denapawna user.', 'error');
+      return;
+    }
+    await refreshRegisteredProfiles();
+    const resolved = await lookupUserByEmail(email);
+    scannedUserResult = resolved;
+    if (currentView === 'profile') renderUserProfile();
+    else switchView('profile');
+    showToast(isSelfEmail(resolved.email) ? 'This is your own user QR' : `User fetched: ${resolved.name}`);
+  }
+  function handleUserQrDeepLink() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const email = parseUserQrValue(params.get('user') || '');
+      if (!email) return;
+      window.history.replaceState({}, document.title, window.location.pathname);
+      void refreshRegisteredProfiles().then(() => lookupUserByEmail(email)).then((resolved) => {
+        scannedUserResult = resolved;
+        switchView('profile');
+        showToast(`User fetched: ${resolved.name}`);
+      });
+    } catch {}
   }
 
   function renderObservers() {
@@ -1570,34 +1706,43 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       </div>`).join('');
   }
   function onObserverEmailInput() {
+    if (userSuggestionBlurTimers.observer) { clearTimeout(userSuggestionBlurTimers.observer); userSuggestionBlurTimers.observer = null; }
     stripPastedGmailSuffix(document.getElementById('obs-contact') as HTMLInputElement | null);
     const nameEl = document.getElementById('obs-name') as HTMLInputElement | null;
     const regEl = document.getElementById('obs-registered') as HTMLInputElement | null;
     if (nameEl) nameEl.value = '';
     if (regEl) regEl.value = 'false';
     renderEmailLookupStatus(document.getElementById('obs-user-status'), 'hidden');
+    renderUserSuggestions('observer');
   }
   function onObserverEmailBlur() {
-    const emailEl = document.getElementById('obs-contact') as HTMLInputElement | null;
-    if (!String(emailEl?.value || '').trim()) {
-      onObserverEmailInput();
-      return;
-    }
-    void resolveUserEmailField({
-      emailInputId: 'obs-contact',
-      nameInputId: 'obs-name',
-      registeredInputId: 'obs-registered',
-      statusId: 'obs-user-status',
-      excludeSelf: false,
-    });
+    if (userSuggestionBlurTimers.observer) clearTimeout(userSuggestionBlurTimers.observer);
+    userSuggestionBlurTimers.observer = setTimeout(() => {
+      userSuggestionBlurTimers.observer = null;
+      hideUserSuggestions('observer');
+      const emailEl = document.getElementById('obs-contact') as HTMLInputElement | null;
+      if (!String(emailEl?.value || '').trim()) {
+        onObserverEmailInput();
+        return;
+      }
+      void resolveUserEmailField({
+        emailInputId: 'obs-contact',
+        nameInputId: 'obs-name',
+        registeredInputId: 'obs-registered',
+        statusId: 'obs-user-status',
+        excludeSelf: false,
+      });
+    }, 150);
   }
   function clearSelectedObserver() {
+    if (userSuggestionBlurTimers.observer) { clearTimeout(userSuggestionBlurTimers.observer); userSuggestionBlurTimers.observer = null; }
     const nameEl = document.getElementById('obs-name') as HTMLInputElement | null;
     const contactEl = document.getElementById('obs-contact') as HTMLInputElement | null;
     const regEl = document.getElementById('obs-registered') as HTMLInputElement | null;
     if (nameEl) nameEl.value = '';
     if (contactEl) contactEl.value = '';
     if (regEl) regEl.value = 'false';
+    hideUserSuggestions('observer');
     renderEmailLookupStatus(document.getElementById('obs-user-status'), 'hidden');
   }
   function openObserverModal() {
@@ -1609,6 +1754,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   async function submitObserver(e) {
     e.preventDefault();
     const role = 'Observer';
+    hideUserSuggestions('observer');
     const resolved = await resolveUserEmailField({
       emailInputId: 'obs-contact',
       nameInputId: 'obs-name',
@@ -2250,7 +2396,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, renderUserPicker, openUserPicker, selectUserFromPicker, addNonRegisteredUserFromPicker, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

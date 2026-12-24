@@ -11,6 +11,7 @@ import {
 } from '../../../lib/bills';
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
+import QrScanner from '../../../components/QrScanner';
 
 const STORAGE_KEY = 'denapawna_state_v2';
 
@@ -39,11 +40,24 @@ function ShieldIcon() {
   );
 }
 
+function QrIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3h-3zM20 14v3M17 20h4M14 20h1" />
+    </svg>
+  );
+}
+
 export default function BillPage({ billId }: { billId: string }) {
   const [state, setState] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<'cloud' | 'local'>('local');
   const [lookup, setLookup] = useState(normalizeBillLookup(billId));
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanError, setScanError] = useState('');
   const qrRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -85,8 +99,20 @@ export default function BillPage({ billId }: { billId: string }) {
 
   const goToBill = (e: React.FormEvent) => {
     e.preventDefault();
+    setScanError('');
     const id = normalizeBillLookup(lookup);
     window.location.href = id ? getBillUrl(id) : '/bill';
+  };
+
+  const handleQrScan = (value: string) => {
+    setScannerOpen(false);
+    const id = normalizeBillLookup(value);
+    if (!id) {
+      setScanError('That QR code does not contain a Denapawna bill link or Bill ID.');
+      return;
+    }
+    setScanError('');
+    window.location.href = getBillUrl(id);
   };
 
   const status = !billId
@@ -118,19 +144,34 @@ export default function BillPage({ billId }: { billId: string }) {
       </header>
 
       <main className="flex-1 mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-8 space-y-5">
-        <form onSubmit={goToBill} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm flex flex-col sm:flex-row gap-2.5">
-          <input
-            type="text"
-            value={lookup}
-            onChange={(e) => setLookup(e.target.value)}
-            placeholder="Enter Bill ID, invoice number, or paste verification link"
-            aria-label="Bill ID or verification link"
-            className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none"
-          />
-          <button type="submit" className="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition shrink-0">
-            Verify Bill
-          </button>
-        </form>
+        <div className="space-y-2">
+          <form onSubmit={goToBill} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={lookup}
+              onChange={(e) => { setLookup(e.target.value); setScanError(''); }}
+              placeholder="Enter Bill ID, invoice number, or paste verification link"
+              aria-label="Bill ID or verification link"
+              className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none"
+            />
+            <div className="flex gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => { setScanError(''); setScannerOpen(true); }}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-4 py-2.5 text-sm font-bold text-emerald-700 transition"
+              >
+                <QrIcon />
+                Scan QR
+              </button>
+              <button type="submit" className="flex-1 sm:flex-none rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition">
+                Verify Bill
+              </button>
+            </div>
+          </form>
+          {scanError && (
+            <p role="alert" className="px-3 text-xs font-semibold text-rose-600">{scanError}</p>
+          )}
+        </div>
 
         {status === 'loading' && (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm">
@@ -151,6 +192,14 @@ export default function BillPage({ billId }: { billId: string }) {
             <p className="text-sm text-slate-600 max-w-md mx-auto leading-6">
               Scan the QR code on a Denapawna bill, or enter its Bill ID above to view the official record and verify its details. No sign-in required.
             </p>
+            <button
+              type="button"
+              onClick={() => { setScanError(''); setScannerOpen(true); }}
+              className="mt-3 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition cursor-pointer"
+            >
+              <QrIcon />
+              Scan QR Code
+            </button>
           </div>
         )}
 
@@ -233,6 +282,8 @@ export default function BillPage({ billId }: { billId: string }) {
           </>
         )}
       </main>
+
+      {scannerOpen && <QrScanner onScan={handleQrScan} onClose={() => setScannerOpen(false)} />}
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-3xl flex-col gap-2 px-4 py-5 sm:px-6 sm:flex-row sm:items-center sm:justify-between">

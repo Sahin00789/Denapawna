@@ -1,14 +1,14 @@
 import QRCodeStyling from 'qr-code-styling';
 
-/** Renders the full public verification URL as a styled QR code into `container`. */
-export function mountBillQr(container: HTMLElement | null, url: string, size = 132): (() => void) | undefined {
+/** Renders `data` (typically a full URL) as a styled QR code into `container`. */
+export function mountQrCode(container: HTMLElement | null, data: string, size = 132): (() => void) | undefined {
   if (!container || !url) return undefined;
   container.innerHTML = '';
   const qr = new QRCodeStyling({
     width: size,
     height: size,
     type: 'svg',
-    data: url,
+    data,
     margin: 6,
     qrOptions: { errorCorrectionLevel: 'M' },
     dotsOptions: { type: 'rounded', color: '#065f46' },
@@ -20,4 +20,9 @@ export function mountBillQr(container: HTMLElement | null, url: string, size = 1
   return () => {
     container.innerHTML = '';
   };
+}
+
+/** Renders the full public verification URL as a styled QR code into `container`. */
+export function mountBillQr(container: HTMLElement | null, url: string, size = 132): (() => void) | undefined {
+  return mountQrCode(container, url, size);
 }
