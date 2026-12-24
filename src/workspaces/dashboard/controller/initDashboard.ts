@@ -1534,6 +1534,47 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     currentActiveBill = { bill, billSig };
     const fullUrl = getBillUrl(bill.billId);
     const verification = verifyBillSnapshot(bill, billSig);
+    const { isMixed } = getBillTotals(bill);
+    const isIn = bill.type === 'in';
+    const titleEl = document.getElementById('bill-modal-title');
+    const badgeEl = document.getElementById('bill-modal-type-badge');
+    const verifyBtn = document.getElementById('bill-modal-verify-btn');
+    const printBtn = document.getElementById('bill-modal-print-btn');
+    if (titleEl) {
+      titleEl.textContent = isMixed
+        ? 'Statement Bill'
+        : isIn
+          ? 'Purchase Bill'
+          : 'Sales Invoice';
+    }
+    if (badgeEl) {
+      badgeEl.textContent = isMixed ? 'Mixed' : isIn ? 'Input' : 'Output';
+      badgeEl.className = `px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider shrink-0 ${
+        isMixed
+          ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+          : isIn
+            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+      }`;
+    }
+    if (verifyBtn) {
+      verifyBtn.className = `flex-1 min-w-[110px] py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+        isMixed
+          ? 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+          : isIn
+            ? 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300'
+            : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+      }`;
+    }
+    if (printBtn) {
+      printBtn.className = `flex-1 min-w-[100px] py-2.5 rounded-xl text-white text-xs font-bold shadow-sm inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+        isMixed
+          ? 'bg-slate-700 hover:bg-slate-800'
+          : isIn
+            ? 'bg-rose-600 hover:bg-rose-700'
+            : 'bg-emerald-600 hover:bg-emerald-700'
+      }`;
+    }
     const area = document.getElementById('bill-print-area');
     if (area) {
       area.innerHTML = renderBillSheetHtml(bill, {
@@ -1725,10 +1766,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       `*${bill.business.name || 'Denapawna'}*`,
       bill.business.address || '',
       bill.business.phone || '',
-      `Receipt: #${getInvoiceNumber(bill)}`,
+      `${isMixed ? 'Statement' : (bill.type === 'in' ? 'Purchase Bill' : 'Sales Invoice')}: #${getInvoiceNumber(bill)}`,
       `Bill ID: ${bill.billId}`,
       `${multi && bill.dateFrom && bill.dateTo && bill.dateFrom !== bill.dateTo ? 'Period' : 'Date'}: ${formatBillDateRange(bill)}`,
-      `${isMixed ? 'Party' : (bill.type === 'in' ? 'Received From' : 'Given To')}: ${bill.party}`,
+      `${isMixed ? 'Party' : (bill.type === 'in' ? 'Purchased From' : 'Sold To')}: ${bill.party}`,
       `Payment Mode: ${paymentLines}`,
       '',
       lineItems,
