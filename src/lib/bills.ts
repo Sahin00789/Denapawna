@@ -14,6 +14,19 @@ export interface BillItem {
 export interface BillPayment {
   mode: string;
   amount: number;
+  date?: string;
+}
+
+export interface BillTransactionLine {
+  txId?: string;
+  date: string;
+  type: 'in' | 'out';
+  amount: number;
+  mode: string;
+  particulars?: string;
+  items?: BillItem[];
+  payments?: BillPayment[];
+  notes?: string;
 }
 
 export interface BillSnapshot {
@@ -21,15 +34,43 @@ export interface BillSnapshot {
   type: 'in' | 'out';
   amount: number;
   date: string;
+  dateFrom?: string;
+  dateTo?: string;
   party: string;
   partyEmail?: string;
   items: BillItem[];
   payments: BillPayment[];
   mode: string;
   notes?: string;
+  transactions?: BillTransactionLine[];
+  totalIn?: number;
+  totalOut?: number;
+  netBalance?: number;
   business: { name: string; address: string; phone: string };
   tax: { enabled: boolean; label: string; rate: number; mode: string; number: string };
   createdAt: string;
+}
+
+export interface StoredBillRecord {
+  id: string;
+  billId: string;
+  partyKey?: string;
+  bill: BillSnapshot;
+  billSig: string;
+  createdAt: string;
+}
+
+export function isMultiBill(bill: BillSnapshot | null | undefined): boolean {
+  return Boolean(bill && Array.isArray(bill.transactions) && bill.transactions.length > 0);
+}
+
+export function formatBillDateRange(bill: BillSnapshot): string {
+  const from = String(bill?.dateFrom || '').trim();
+  const to = String(bill?.dateTo || '').trim();
+  if (from && to && from !== to) {
+    return `${formatBillDate(from)} – ${formatBillDate(to)}`;
+  }
+  return formatBillDate(to || from || bill?.date || '');
 }
 
 export interface BillVerification {
@@ -120,7 +161,11 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
         ? [{ itemName: String(tx.itemName), qty: Number(tx.itemQty) || 1, price: Number(tx.amount || 0) / (Number(tx.itemQty) || 1) }]
         : []);
   const payments: BillPayment[] = Array.isArray(tx?.payments) && tx.payments.length > 0
-    ? tx.payments.filter((p: any) => Number(p.amount) > 0).map((p: any) => ({ mode: String(p.mode ?? ''), amount: Number(p.amount || 0) }))
+    ? tx.payments.filter((p: any) => Number(p.amount) > 0).map((p: any) => ({
+        mode: String(p.mode ?? ''),
+        amount: Number(p.amount || 0),
+        ...(p.date ? { date: String(p.date) } : {}),
+      }))
     : [{ mode: String(tx?.mode || 'Cash'), amount: Number(tx?.amount || 0) }];
 
   return {
@@ -147,6 +192,144 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
       number: String(tax.number || ''),
     },
     createdAt: String(tx?.createdAt || new Date().toISOString()),
+  };
+}
+
+function generateMultiBillId(seed: string): string {
+  const alnum = seed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return `DP-${alnum.slice(-8).padStart(8, '0')}`;
+}
+
+export function createMultiBillSnapshot(
+  txs: any[],
+  state: any,
+  opts?: { billId?: string; notes?: string; party?: string; partyEmail?: string },
+): BillSnapshot {
+  const sorted = [...txs].filter(Boolean).sort((a, b) => {
+    const da = String(a?.date || '');
+    const db = String(b?.date || '');
+    if (da !== db) return da.localeCompare(db);
+    return String(a?.createdAt || '').localeCompare(String(b?.createdAt || ''));
+  });
+  const business = state?.business || {};
+  const tax = state?.tax || {};
+  const createdAt = new Date().toISOString();
+  const billId = opts?.billId || generateMultiBillId(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+
+  let totalIn = 0;
+  let totalOut = 0;
+  const allItems: BillItem[] = [];
+  const paymentMap = new Map<string, number>();
+
+  const lines: BillTransactionLine[] = sorted.map((tx: any) => {
+    const type: 'in' | 'out' = tx?.type === 'in' ? 'in' : 'out';
+    const amount = Number(tx?.amount || 0);
+    if (type === 'in') totalIn += amount;
+    else totalOut += amount;
+
+    const items: BillItem[] = Array.isArray(tx?.items) && tx.items.length > 0
+      ? tx.items.map((it: any) => ({
+          itemName: String(it.itemName ?? ''),
+          qty: Number(it.qty || 0),
+          price: Number(it.price || 0),
+          unit: it.unit ? String(it.unit) : '',
+        }))
+      : (tx?.itemName
+          ? [{ itemName: String(tx.itemName), qty: Number(tx.itemQty) || 1, price: amount / (Number(tx.itemQty) || 1) }]
+          : []);
+    items.forEach((it) => allItems.push(it));
+
+    const payments: BillPayment[] = Array.isArray(tx?.payments) && tx.payments.length > 0
+      ? tx.payments.filter((p: any) => Number(p.amount) > 0).map((p: any) => ({
+          mode: String(p.mode ?? ''),
+          amount: Number(p.amount || 0),
+          ...(p.date ? { date: String(p.date) } : {}),
+        }))
+      : [{ mode: String(tx?.mode || 'Cash'), amount }];
+    payments.forEach((p) => {
+      const m = p.mode || 'Cash';
+      paymentMap.set(m, (paymentMap.get(m) || 0) + p.amount);
+    });
+
+    const particulars = items.length > 0
+      ? items.map((it) => `${it.itemName}${it.qty ? ` × ${it.qty}` : ''}`).join(', ')
+      : (tx?.isDueSettlement ? 'Due Settlement' : (type === 'in' ? 'Payment Received' : 'Payment Given'));
+
+    return {
+      txId: tx?.id ? String(tx.id) : '',
+      date: String(tx?.date || ''),
+      type,
+      amount,
+      mode: String(tx?.mode || payments.map((p) => p.mode).join(', ') || 'Cash'),
+      particulars,
+      items,
+      payments,
+      notes: tx?.notes ? String(tx.notes) : '',
+    };
+  });
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  totalIn = round2(totalIn);
+  totalOut = round2(totalOut);
+  const netBalance = round2(totalIn - totalOut);
+  const isMixed = totalIn > 0 && totalOut > 0;
+  const dates = lines.map((l) => l.date).filter(Boolean).sort();
+  const dateFrom = dates[0] || createdAt.slice(0, 10);
+  const dateTo = dates[dates.length - 1] || dateFrom;
+  const payments: BillPayment[] = Array.from(paymentMap.entries()).map(([mode, amount]) => ({
+    mode,
+    amount: round2(amount),
+  }));
+  const firstParty = sorted[0]?.party || '';
+  const firstEmail = sorted.find((t) => t?.partyEmail)?.partyEmail || '';
+
+  return {
+    billId,
+    type: totalIn >= totalOut ? 'in' : 'out',
+    amount: isMixed ? Math.abs(netBalance) : (totalIn > 0 ? totalIn : totalOut),
+    date: dateTo,
+    dateFrom,
+    dateTo,
+    party: String(opts?.party || firstParty || 'Party'),
+    partyEmail: String(opts?.partyEmail || firstEmail || ''),
+    items: allItems,
+    payments,
+    mode: payments.map((p) => p.mode).join(', ') || 'Cash',
+    notes: opts?.notes ? String(opts.notes).trim() : '',
+    transactions: lines,
+    totalIn,
+    totalOut,
+    netBalance,
+    business: {
+      name: String(business.name || 'Denapawna'),
+      address: String(business.address || ''),
+      phone: String(business.phone || ''),
+    },
+    tax: {
+      enabled: Boolean(tax.enabled),
+      label: String(tax.label || 'GST'),
+      rate: Number(tax.rate || 0),
+      mode: String(tax.mode || 'exclusive'),
+      number: String(tax.number || ''),
+    },
+    createdAt,
+  };
+}
+
+export function createMultiBillRecord(
+  txs: any[],
+  state: any,
+  opts?: { partyKey?: string; notes?: string; party?: string; partyEmail?: string },
+): StoredBillRecord {
+  const bill = createMultiBillSnapshot(txs, state, opts);
+  const billSig = computeBillSignature(bill);
+  return {
+    id: `mb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    billId: bill.billId,
+    partyKey: opts?.partyKey || '',
+    bill,
+    billSig,
+    createdAt: bill.createdAt,
   };
 }
 
@@ -232,18 +415,22 @@ export function ensureBillRecord(tx: any, state: any): boolean {
   return true;
 }
 
-export function verifyBillRecord(tx: any): BillVerification {
-  const signature = String(tx?.billSig || '');
-  if (!tx?.bill || !signature) {
+export function verifyBillSnapshot(bill: BillSnapshot | undefined, signature: string | undefined): BillVerification {
+  const sig = String(signature || '');
+  if (!bill || !sig) {
     return { status: 'unsigned', code: '—', signature: '' };
   }
-  const expected = computeBillSignature(tx.bill);
-  const valid = expected === signature;
+  const expected = computeBillSignature(bill);
+  const valid = expected === sig;
   return {
     status: valid ? 'verified' : 'tampered',
-    code: verificationCode(signature),
-    signature,
+    code: verificationCode(sig),
+    signature: sig,
   };
+}
+
+export function verifyBillRecord(tx: any): BillVerification {
+  return verifyBillSnapshot(tx?.bill, tx?.billSig);
 }
 
 /** Resolves a bill ID from a bare ID, invoice number, /bill/:id path, or full verification URL. */
@@ -272,4 +459,25 @@ export function findTransactionByBillId(state: any, input: string): any | null {
     candidates.find((t: any) => legacyBillId(t).toUpperCase() === query) ||
     null
   );
+}
+
+export function findBillRecordById(
+  state: any,
+  input: string,
+): { bill: BillSnapshot; billSig: string; record: any; isMulti: boolean } | null {
+  const query = normalizeBillLookup(input);
+  if (!query) return null;
+  const savedBills = Array.isArray(state?.bills) ? state.bills : [];
+  const multiHit =
+    savedBills.find((b: any) => String(b?.billId || b?.bill?.billId || '').toUpperCase() === query) ||
+    savedBills.find((b: any) => String(b?.id || '').toUpperCase() === query) ||
+    savedBills.find((b: any) => b?.bill && getInvoiceNumber(b.bill).toUpperCase() === query);
+  if (multiHit?.bill) {
+    return { bill: multiHit.bill, billSig: String(multiHit.billSig || ''), record: multiHit, isMulti: true };
+  }
+  const tx = findTransactionByBillId(state, input);
+  if (tx?.bill) {
+    return { bill: tx.bill, billSig: String(tx.billSig || ''), record: tx, isMulti: false };
+  }
+  return null;
 }

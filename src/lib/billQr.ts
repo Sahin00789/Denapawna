@@ -2,7 +2,7 @@ import QRCodeStyling from 'qr-code-styling';
 
 /** Renders `data` (typically a full URL) as a styled QR code into `container`. */
 export function mountQrCode(container: HTMLElement | null, data: string, size = 132): (() => void) | undefined {
-  if (!container || !url) return undefined;
+  if (!container || !data) return undefined;
   container.innerHTML = '';
   const qr = new QRCodeStyling({
     width: size,

@@ -1,7 +1,7 @@
 import toast from 'react-hot-toast';
 import { useKhataStore } from '../../../store/useKhataStore';
 import { isSupabaseConfigured, isCloudTableMissing, isProfilesTableMissing, saveKhataStateToCloud, fetchKhataStateFromCloud, subscribeKhataStateRealtime, fetchRegisteredUsers, findRegisteredUserByEmail, fetchApprovalsFromCloud, subscribeApprovalsRealtime, supabase } from '../../../lib/supabase';
-import { ensureBillRecord, escapeHtml, formatINR, formatBillDate, getBillId, getBillUrl, getInvoiceNumber, verifyBillRecord } from '../../../lib/bills';
+import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatBillDate, formatBillDateRange, getBillId, getBillUrl, getInvoiceNumber, isMultiBill, verifyBillSnapshot, type BillSnapshot } from '../../../lib/bills';
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
 import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
@@ -26,12 +26,21 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let currentAdjustProdId = null;
   let txItems: Array<{ itemId: string; itemName: string; unit: string; price: number; qty: number }> = [];
   const PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque', 'Credit'];
+  const DUE_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
   let txModes: string[] = ['Cash'];
   let txModeAmounts: Record<string, number> = {};
+  let txDatedPayments: Array<{ date: string; mode: string; amount: number }> = [];
+  let dueMode = 'Cash';
+  let duePaymentRows: Array<{ date: string; mode: string; amount: number }> = [];
   let registeredProfiles: Array<{ name: string; email: string; id?: string }> = [];
   let cloudSaveTimer = null;
   let lastSyncError = '';
   let billQrCleanup: (() => void) | undefined;
+  let currentActiveBill: { bill: BillSnapshot; billSig: string } | null = null;
+  let multiBillPartyKey = '';
+  let multiBillPartyName = '';
+  let multiBillPartyEmail = '';
+  let multiBillSelectedIds = new Set<string>();
   let userQrCleanup: (() => void) | undefined;
   let scannedUserResult: { name: string; email: string; isRegistered: boolean } | null = null;
 
@@ -57,7 +66,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       monitoredKhatas: [],
       activeDevices: [],
       products: [],
-      transactions: []
+      transactions: [],
+      bills: []
     };
   }
 
@@ -75,6 +85,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!Array.isArray(s.activeDevices)) s.activeDevices = [];
     if (!Array.isArray(s.products)) s.products = [];
     if (!Array.isArray(s.transactions)) s.transactions = [];
+    if (!Array.isArray(s.bills)) s.bills = [];
     recalculateSettlements(s);
     if (s.user.email && !s.user.name) s.user.name = nameFromEmail(s.user.email);
     return s;
@@ -522,6 +533,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
               ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
+              ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isIn ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
             </div>
             <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
@@ -543,19 +555,39 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function getTxSplitsTotal() {
     return txModes.reduce((s, m) => s + (Number(txModeAmounts[m]) || 0), 0);
   }
+  function getTxDatedPaymentsTotal() {
+    return txDatedPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  }
   function syncTxAmount() {
     const amtEl = document.getElementById('tx-amount') as HTMLInputElement | null;
     const hintEl = document.getElementById('tx-amount-hint');
     if (!amtEl) return;
     const fromItems = txItems.length > 0;
+    const datedMode = txDatedPayments.length > 0;
+    const datedTotal = getTxDatedPaymentsTotal();
     const splitsTotal = getTxSplitsTotal();
-    const fromSplits = !fromItems && txModes.length > 1 && splitsTotal > 0;
-    if (fromItems || fromSplits) {
-      amtEl.value = (fromItems ? getTxItemsTotal() : splitsTotal).toFixed(2);
+    if (fromItems) {
+      amtEl.value = getTxItemsTotal().toFixed(2);
       amtEl.readOnly = true;
       amtEl.className = TX_AMOUNT_AUTO_CLS;
       if (hintEl) {
-        hintEl.textContent = fromItems ? 'Auto-calculated from items' : 'Auto-calculated from payment splits';
+        hintEl.textContent = 'Auto-calculated from items';
+        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
+      }
+    } else if (datedMode && datedTotal > 0) {
+      amtEl.value = datedTotal.toFixed(2);
+      amtEl.readOnly = true;
+      amtEl.className = TX_AMOUNT_AUTO_CLS;
+      if (hintEl) {
+        hintEl.textContent = `Auto-calculated from ${txDatedPayments.length} payment ${txDatedPayments.length === 1 ? 'date' : 'dates'}`;
+        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
+      }
+    } else if (!datedMode && txModes.length > 1 && splitsTotal > 0 && txModes.every(m => (Number(txModeAmounts[m]) || 0) > 0)) {
+      amtEl.value = splitsTotal.toFixed(2);
+      amtEl.readOnly = true;
+      amtEl.className = TX_AMOUNT_AUTO_CLS;
+      if (hintEl) {
+        hintEl.textContent = 'Auto-calculated from payment splits';
         hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
       }
     } else {
@@ -566,9 +598,26 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const splitStatus = document.getElementById('tx-split-status');
     if (splitStatus) {
       const itemsTotal = getTxItemsTotal();
-      if (txModes.length > 1 && splitsTotal > 0 && fromItems && Math.abs(splitsTotal - itemsTotal) > 0.009) {
-        splitStatus.textContent = `Splits (${formatINR(splitsTotal)}) must match total (${formatINR(itemsTotal)})`;
-        splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+      if (datedMode && fromItems) {
+        const diff = Math.round((itemsTotal - datedTotal) * 100) / 100;
+        if (Math.abs(diff) > 0.009) {
+          splitStatus.innerHTML = diff > 0
+            ? `<span class="text-amber-600 dark:text-amber-400">Paid ${formatINR(datedTotal)} of ${formatINR(itemsTotal)} • Remaining ${formatINR(diff)}</span> <button type="button" onclick="addRemainingTxPaymentDate()" class="underline font-extrabold text-emerald-600 dark:text-emerald-400 cursor-pointer ml-1">+ Add remaining</button>`
+            : `<span class="text-rose-600 dark:text-rose-400">Payments (${formatINR(datedTotal)}) exceed bill total (${formatINR(itemsTotal)})</span>`;
+          splitStatus.className = 'text-[10px] font-bold pt-1';
+        } else {
+          splitStatus.textContent = `Paid in full across ${txDatedPayments.length} ${txDatedPayments.length === 1 ? 'entry' : 'entries'} (${formatINR(datedTotal)})`;
+          splitStatus.className = 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400 pt-1';
+        }
+      } else if (!datedMode) {
+        const targetTotal = fromItems ? itemsTotal : (parseFloat(amtEl.value) || 0);
+        if (txModes.length > 1 && splitsTotal > 0 && targetTotal > 0 && Math.abs(splitsTotal - targetTotal) > 0.009) {
+          splitStatus.textContent = `Splits (${formatINR(splitsTotal)}) must match total (${formatINR(targetTotal)})`;
+          splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+        } else {
+          splitStatus.textContent = '';
+          splitStatus.className = 'hidden';
+        }
       } else {
         splitStatus.textContent = '';
         splitStatus.className = 'hidden';
@@ -926,12 +975,93 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
 
   function formatTxModes(t: any): string {
-    if (Array.isArray(t?.payments) && t.payments.length > 1) {
+    if (Array.isArray(t?.payments) && t.payments.length > 0) {
       const withAmt = t.payments.filter((p: any) => Number(p.amount) > 0);
-      if (withAmt.length > 0) return withAmt.map((p: any) => `${p.mode} (${formatINR(p.amount)})`).join(', ');
+      const hasDates = withAmt.some((p: any) => Boolean(p.date));
+      if (withAmt.length > 1 || hasDates) {
+        return withAmt.map((p: any) => p.date
+          ? `${p.mode} (${formatBillDate(p.date)}, ${formatINR(p.amount)})`
+          : `${p.mode} (${formatINR(p.amount)})`
+        ).join(', ');
+      }
     }
     if (Array.isArray(t?.modes) && t.modes.length > 0) return t.modes.join(', ');
     return t?.mode || 'Cash';
+  }
+  function renderTxDatedPayments() {
+    const modesWrap = document.getElementById('tx-modes-wrap');
+    const splits = document.getElementById('tx-payment-splits');
+    const container = document.getElementById('tx-dated-payments');
+    if (!container) return;
+    if (!txDatedPayments.length) {
+      container.className = 'hidden';
+      container.innerHTML = '';
+      if (modesWrap) modesWrap.classList.remove('hidden');
+      renderTxModes();
+      return;
+    }
+    if (modesWrap) modesWrap.classList.add('hidden');
+    if (splits) { splits.classList.add('hidden'); splits.innerHTML = ''; }
+    container.className = 'space-y-1.5 pt-1';
+    container.innerHTML = `
+      <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payments Across Multiple Dates</p>
+      ${txDatedPayments.map((p, idx) => `
+        <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-[1fr_auto_auto_auto] gap-1.5 items-center">
+          <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <select onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            ${PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${p.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+          </select>
+          <input type="number" step="0.01" min="0.01" value="${p.amount > 0 ? p.amount : ''}" oninput="updateTxPaymentDateRow(${idx}, 'amount', this.value)" placeholder="₹0" aria-label="Payment amount" class="w-20 sm:w-24 px-2 py-1.5 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
+        </div>`).join('')}`;
+  }
+  function addTxPaymentDateRow() {
+    const defaultDate = (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO();
+    const defaultMode = txModes[0] || 'Cash';
+    if (!txDatedPayments.length) {
+      const existingAmt = parseFloat((document.getElementById('tx-amount') as HTMLInputElement | null)?.value || '') || 0;
+      const itemsTotal = getTxItemsTotal();
+      if (txModes.length > 1 && getTxSplitsTotal() > 0) {
+        txModes.forEach(m => {
+          const a = Number(txModeAmounts[m]) || 0;
+          if (a > 0) txDatedPayments.push({ date: defaultDate, mode: m, amount: a });
+        });
+      } else if (existingAmt > 0 && itemsTotal <= 0) {
+        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: existingAmt });
+      } else if (itemsTotal > 0) {
+        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: Math.round(itemsTotal * 100) / 100 });
+      } else {
+        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: 0 });
+      }
+      txDatedPayments.push({ date: todayISO(), mode: defaultMode, amount: 0 });
+    } else {
+      const itemsTotal = getTxItemsTotal();
+      const rem = itemsTotal > 0 ? Math.max(0, Math.round((itemsTotal - getTxDatedPaymentsTotal()) * 100) / 100) : 0;
+      txDatedPayments.push({ date: todayISO(), mode: defaultMode, amount: rem });
+    }
+    renderTxDatedPayments();
+    syncTxAmount();
+  }
+  function addRemainingTxPaymentDate() {
+    const itemsTotal = getTxItemsTotal();
+    const rem = Math.max(0, Math.round((itemsTotal - getTxDatedPaymentsTotal()) * 100) / 100);
+    if (rem <= 0) return;
+    txDatedPayments.push({ date: todayISO(), mode: txModes[0] || 'Cash', amount: rem });
+    renderTxDatedPayments();
+    syncTxAmount();
+  }
+  function updateTxPaymentDateRow(idx: number, field: 'date' | 'mode' | 'amount', val: string) {
+    const row = txDatedPayments[idx];
+    if (!row) return;
+    if (field === 'amount') row.amount = Math.max(0, parseFloat(val) || 0);
+    else if (field === 'date') row.date = val;
+    else row.mode = PAYMENT_MODE_OPTIONS.includes(val) ? val : 'Cash';
+    syncTxAmount();
+  }
+  function removeTxPaymentDateRow(idx: number) {
+    txDatedPayments.splice(idx, 1);
+    renderTxDatedPayments();
+    syncTxAmount();
   }
   function renderTxModes() {
     const wrap = document.getElementById('tx-modes-wrap');
@@ -980,19 +1110,39 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     syncTxAmount();
   }
 
-  function openActiveLedgerModal() {
-    const modalType = ledgerTab === 'out' ? 'out' : 'in';
-    (document.getElementById('tx-type') as HTMLInputElement).value = modalType;
-    document.getElementById('tx-modal-title').textContent = modalType === 'in' ? 'Add Input Entry' : 'Add Output Entry';
-    document.getElementById('tx-party-label').textContent = modalType === 'in' ? 'Received From (Gmail / User)' : 'Given To (Gmail / User)';
+  function setTxModalType(nextType: 'in' | 'out') {
+    const modalType: 'in' | 'out' = (!state.hasBusiness && nextType === 'out') ? 'in' : nextType;
+    const typeEl = document.getElementById('tx-type') as HTMLInputElement | null;
+    if (typeEl) typeEl.value = modalType;
+    const isIn = modalType === 'in';
+    const titleEl = document.getElementById('tx-modal-title');
+    if (titleEl) titleEl.textContent = isIn ? 'Add Input Entry' : 'Add Output Entry';
+    const subEl = document.getElementById('tx-modal-subtitle');
+    if (subEl) {
+      subEl.textContent = isIn ? 'Record money received or sale in Khata' : 'Record money paid or purchase in Khata';
+      subEl.className = `text-[11px] ${isIn ? 'text-emerald-100' : 'text-rose-100'} mt-0.5`;
+    }
+    const partyLabel = document.getElementById('tx-party-label');
+    if (partyLabel) partyLabel.textContent = isIn ? 'Received From (Gmail / User)' : 'Given To (Gmail / User)';
     const txHeader = document.getElementById('tx-modal-header');
     if (txHeader) {
-      txHeader.className = `px-5 py-4 bg-gradient-to-r ${modalType === 'in' ? 'from-emerald-600 to-teal-600' : 'from-rose-600 to-pink-600'} text-white flex items-center justify-between shrink-0`;
+      txHeader.className = `px-5 py-4 bg-gradient-to-r ${isIn ? 'from-emerald-600 to-teal-600' : 'from-rose-600 to-pink-600'} text-white flex items-center justify-between shrink-0`;
     }
     const txSubmit = document.getElementById('tx-submit-btn');
     if (txSubmit) {
-      txSubmit.className = `flex-1 py-2.5 rounded-xl ${modalType === 'in' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer`;
+      txSubmit.textContent = isIn ? 'Save Input Entry' : 'Save Output Entry';
+      txSubmit.className = `flex-1 py-2.5 rounded-xl ${isIn ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer`;
     }
+    const switcher = document.getElementById('tx-type-switcher');
+    if (switcher) switcher.className = state.hasBusiness ? 'grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800' : 'hidden';
+    const btnIn = document.getElementById('tx-type-btn-in');
+    const btnOut = document.getElementById('tx-type-btn-out');
+    if (btnIn) btnIn.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${isIn ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
+    if (btnOut) btnOut.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${!isIn ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
+  }
+  function openActiveLedgerModal(forceType?: 'in' | 'out') {
+    const modalType: 'in' | 'out' = forceType || (ledgerTab === 'out' ? 'out' : 'in');
+    setTxModalType(modalType);
     (document.getElementById('tx-amount') as HTMLInputElement).value = '';
     (document.getElementById('tx-date') as HTMLInputElement).value = todayISO();
     (document.getElementById('tx-notes') as HTMLInputElement).value = '';
@@ -1001,22 +1151,49 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txItems = [];
     txModes = ['Cash'];
     txModeAmounts = {};
+    txDatedPayments = [];
     renderTxItems();
     renderTxModes();
+    renderTxDatedPayments();
     syncTxAmount();
     openModal('tx-modal');
     setTimeout(() => (document.getElementById('tx-amount') as HTMLInputElement | null)?.focus(), 50);
   }
   async function submitTx(e) {
     e.preventDefault();
-    const type = (document.getElementById('tx-type') as HTMLInputElement).value;
-    const itemsTotal = getTxItemsTotal();
-    const splitsTotal = getTxSplitsTotal();
-    if (itemsTotal > 0 && splitsTotal > 0 && Math.abs(splitsTotal - itemsTotal) > 0.009) {
-      showToast(`Split amounts must add up to ${formatINR(itemsTotal)}`, 'error');
+    const type = (document.getElementById('tx-type') as HTMLInputElement).value === 'out' ? 'out' : 'in';
+    const validItems = txItems.filter(it => it.itemId && Number(it.qty) > 0).map(it => ({ ...it, qty: Number(it.qty) }));
+    if (txItems.length > 0 && validItems.length === 0) {
+      showToast('Enter a valid quantity (> 0) for selected items or remove them', 'error');
       return;
     }
-    const amount = itemsTotal > 0 ? itemsTotal : (splitsTotal > 0 ? splitsTotal : parseFloat((document.getElementById('tx-amount') as HTMLInputElement).value) || 0);
+    const itemsTotal = validItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
+    const datedMode = txDatedPayments.length > 0;
+    const datedValid = datedMode
+      ? txDatedPayments.filter(p => Number(p.amount) > 0 && p.date).sort((a, b) => a.date.localeCompare(b.date))
+      : [];
+    if (datedMode && datedValid.length === 0) {
+      showToast('Enter a valid date and amount (> 0) for at least one payment', 'error');
+      return;
+    }
+    const datedTotal = datedValid.reduce((s, p) => s + Number(p.amount || 0), 0);
+    const splitsTotal = getTxSplitsTotal();
+    const enteredAmount = parseFloat((document.getElementById('tx-amount') as HTMLInputElement).value) || 0;
+    const allSplitsFilled = !datedMode && txModes.length > 1 && txModes.every(m => (Number(txModeAmounts[m]) || 0) > 0);
+    const amount = itemsTotal > 0 ? itemsTotal : (datedMode ? datedTotal : (allSplitsFilled ? splitsTotal : enteredAmount));
+    if (amount <= 0) {
+      showToast('Enter an amount greater than 0', 'error');
+      (document.getElementById('tx-amount') as HTMLInputElement | null)?.focus();
+      return;
+    }
+    if (datedMode && itemsTotal > 0 && datedTotal > itemsTotal + 0.009) {
+      showToast(`Payments (${formatINR(datedTotal)}) exceed bill total (${formatINR(itemsTotal)})`, 'error');
+      return;
+    }
+    if (!datedMode && txModes.length > 1 && splitsTotal > 0 && Math.abs(splitsTotal - amount) > 0.009) {
+      showToast(`Split amounts (${formatINR(splitsTotal)}) must add up to ${formatINR(amount)}`, 'error');
+      return;
+    }
     const date = (document.getElementById('tx-date') as HTMLInputElement).value || todayISO();
     hideUserSuggestions('tx');
     const resolved = await resolveUserEmailField({
@@ -1035,15 +1212,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const partyEmail = resolved.email;
     const partyRegistered = Boolean(resolved.isRegistered);
     if (!partyRegistered) upsertContact(party, partyEmail);
-    upsertParty(partyRegistered ? party : nameFromEmail(partyEmail), partyEmail, type === 'in' ? 'buyers' : 'suppliers');
+    upsertParty(party && party !== partyEmail ? party : nameFromEmail(partyEmail), partyEmail, type === 'in' ? 'buyers' : 'suppliers');
     const selectedModes = txModes.length ? [...txModes] : ['Cash'];
-    const payments = (selectedModes.length === 1 || splitsTotal <= 0)
-      ? [{ mode: selectedModes[0], amount }]
-      : selectedModes.map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }));
-    const modes = payments.map(p => p.mode);
+    const splitPayments = selectedModes
+      .map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }))
+      .filter(p => p.amount > 0);
+    const payments = datedMode
+      ? datedValid.map(p => ({ mode: p.mode, amount: Math.round(Number(p.amount) * 100) / 100, date: p.date }))
+      : ((selectedModes.length === 1 || splitsTotal <= 0)
+          ? [{ mode: selectedModes[0], amount }]
+          : splitPayments);
+    const modes = Array.from(new Set(payments.map(p => p.mode)));
     const mode = modes.join(', ');
     const notes = (document.getElementById('tx-notes') as HTMLInputElement).value.trim();
-    const validItems = txItems.filter(it => it.itemId && Number(it.qty) > 0).map(it => ({ ...it, qty: Number(it.qty) }));
     validItems.forEach(it => {
       const p = state.products.find(x => x.id === it.itemId);
       if (p) {
@@ -1076,63 +1257,237 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txItems = [];
     txModes = ['Cash'];
     txModeAmounts = {};
+    txDatedPayments = [];
     saveState(); closeModal('tx-modal'); renderAll(); showToast('Entry saved!');
   }
   function openTxDetailModal(id) {
     const t = state.transactions.find(x => x.id === id); if (!t) return;
     currentDetailTxId = id;
     document.getElementById('txd-party').textContent = t.party;
-    document.getElementById('txd-type-badge').textContent = t.type === 'in' ? 'Input (Received)' : 'Output (Given)';
-    document.getElementById('txd-type-badge').className = `text-[11px] font-semibold ${t.type === 'in' ? 'text-emerald-600' : 'text-rose-600'}`;
+    const badgeEl = document.getElementById('txd-type-badge');
+    if (badgeEl) {
+      badgeEl.textContent = t.isDueSettlement
+        ? (t.type === 'in' ? 'Input • Due Collected' : 'Output • Due Paid')
+        : (t.type === 'in' ? 'Input (Received)' : 'Output (Given)');
+      badgeEl.className = `text-[11px] font-semibold ${t.type === 'in' ? 'text-emerald-600' : 'text-rose-600'}`;
+    }
     document.getElementById('txd-amount').textContent = formatINR(t.amount);
     document.getElementById('txd-date').textContent = t.date;
     document.getElementById('txd-mode').textContent = formatTxModes(t);
-    document.getElementById('txd-particulars').textContent = formatTxParticulars(t) || 'General Entry';
+    const settlementInfo = t.isDueSettlement && Array.isArray(t.allocations)
+      ? `Cleared ${t.allocations.length} ${t.allocations.length === 1 ? 'due' : 'dues'}`
+      : '';
+    document.getElementById('txd-particulars').textContent = formatTxParticulars(t) || settlementInfo || 'General Entry';
     document.getElementById('txd-notes').textContent = t.notes || '—';
     openModal('tx-detail-modal');
   }
   function deleteCurrentTx() { state.transactions = state.transactions.filter(t => t.id !== currentDetailTxId); recalculateSettlements(); saveState(); closeModal('tx-detail-modal'); renderAll(); showToast('Entry deleted'); }
-  function openBillFromDetail() {
-    const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
-    if (ensureBillRecord(t, state)) saveState();
-    const bill = t.bill;
+  function showBillInModal(bill: BillSnapshot, billSig: string) {
+    currentActiveBill = { bill, billSig };
     const fullUrl = getBillUrl(bill.billId);
-    const verification = verifyBillRecord(t);
-    document.getElementById('bill-print-area').innerHTML = renderBillSheetHtml(bill, {
-      verifyCode: verification.code,
-      fullUrl,
-    });
+    const verification = verifyBillSnapshot(bill, billSig);
+    const area = document.getElementById('bill-print-area');
+    if (area) {
+      area.innerHTML = renderBillSheetHtml(bill, {
+        verifyCode: verification.code,
+        fullUrl,
+      });
+    }
     openModal('bill-modal');
     billQrCleanup?.();
     billQrCleanup = mountBillQr(document.getElementById('bill-qr'), fullUrl, 112);
   }
+  function openBillFromDetail() {
+    const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
+    if (ensureBillRecord(t, state)) saveState();
+    showBillInModal(t.bill, t.billSig);
+  }
+  function openSavedBill(billId: string) {
+    const saved = (Array.isArray(state.bills) ? state.bills : []).find((b: any) => b?.billId === billId || b?.id === billId);
+    if (!saved?.bill) { showToast('Bill not found', 'error'); return; }
+    showBillInModal(saved.bill, saved.billSig);
+  }
+  function deleteSavedBill(billId: string) {
+    if (!Array.isArray(state.bills)) return;
+    state.bills = state.bills.filter((b: any) => b?.billId !== billId && b?.id !== billId);
+    saveState();
+    renderAll();
+    showToast('Saved bill deleted');
+  }
+  function getMultiBillCandidates() {
+    const fromEl = document.getElementById('mb-date-from') as HTMLInputElement | null;
+    const toEl = document.getElementById('mb-date-to') as HTMLInputElement | null;
+    const dateFrom = String(fromEl?.value || '').trim();
+    const dateTo = String(toEl?.value || '').trim();
+    const all = (Array.isArray(state.transactions) ? state.transactions : [])
+      .filter((t: any) => !multiBillPartyKey || resolvePartyKey(t) === multiBillPartyKey)
+      .filter((t: any) => {
+        const d = String(t?.date || '');
+        if (dateFrom && d < dateFrom) return false;
+        if (dateTo && d > dateTo) return false;
+        return true;
+      });
+    all.sort((a: any, b: any) => {
+      const da = String(a?.date || '');
+      const db = String(b?.date || '');
+      if (da !== db) return da.localeCompare(db);
+      return String(a?.createdAt || '').localeCompare(String(b?.createdAt || ''));
+    });
+    return all;
+  }
+  function renderMultiBillList() {
+    const listEl = document.getElementById('mb-tx-list');
+    const countEl = document.getElementById('mb-count-label');
+    const summaryEl = document.getElementById('mb-summary');
+    const submitBtn = document.getElementById('mb-submit-btn') as HTMLButtonElement | null;
+    if (!listEl) return;
+    const candidates = getMultiBillCandidates();
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    if (!candidates.length) {
+      listEl.innerHTML = `<div class="p-5 text-center rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-400">No transactions match this filter.</div>`;
+    } else {
+      listEl.innerHTML = candidates.map((t: any) => {
+        const checked = multiBillSelectedIds.has(String(t.id));
+        const isIn = t.type === 'in';
+        const title = formatTxParticulars(t) || (t.isDueSettlement ? 'Due Settlement' : (isIn ? 'Payment Received' : 'Payment Given'));
+        return `
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl border ${checked ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/25 dark:border-emerald-700' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'} hover:border-emerald-300 cursor-pointer transition">
+            <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleMultiBillTx(${jsArg(t.id)})" class="mt-0.5 w-4 h-4 rounded accent-emerald-600 shrink-0" />
+            <span class="min-w-0 flex-1">
+              <span class="flex items-center gap-1.5 min-w-0">
+                <span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold shrink-0 ${isIn ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
+                <span class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(title)}</span>
+              </span>
+              <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">${escapeHtml(formatBillDate(t.date))} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}</span>
+            </span>
+            <span class="text-xs font-extrabold whitespace-nowrap shrink-0 ${isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</span>
+          </label>`;
+      }).join('');
+    }
+    const selected = candidates.filter((t: any) => multiBillSelectedIds.has(String(t.id)));
+    const totalIn = selected.filter((t: any) => t.type === 'in').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const totalOut = selected.filter((t: any) => t.type === 'out').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const net = totalIn - totalOut;
+    const dates = selected.map((t: any) => String(t.date || '')).filter(Boolean).sort();
+    const rangeText = dates.length > 1 && dates[0] !== dates[dates.length - 1]
+      ? `${formatBillDate(dates[0])} – ${formatBillDate(dates[dates.length - 1])}`
+      : (dates[0] ? formatBillDate(dates[0]) : '—');
+    if (countEl) countEl.textContent = `${selected.length} ${selected.length === 1 ? 'transaction' : 'transactions'} selected`;
+    if (submitBtn) submitBtn.disabled = selected.length === 0;
+    if (summaryEl) {
+      summaryEl.innerHTML = selected.length
+        ? `<div class="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400"><span>Period</span><span class="font-bold text-slate-700 dark:text-slate-200">${escapeHtml(rangeText)}</span></div>
+           ${totalIn > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-emerald-700 dark:text-emerald-400 font-semibold">Total Received</span><span class="font-bold text-emerald-700 dark:text-emerald-400">+${formatINR(totalIn)}</span></div>` : ''}
+           ${totalOut > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-rose-700 dark:text-rose-400 font-semibold">Total Given</span><span class="font-bold text-rose-700 dark:text-rose-400">-${formatINR(totalOut)}</span></div>` : ''}
+           ${totalIn > 0 && totalOut > 0 ? `<div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700"><span class="font-extrabold">Net (${net >= 0 ? 'Received' : 'Given'})</span><span class="font-extrabold text-sm">${formatINR(Math.abs(net))}</span></div>` : ''}`
+        : `<p class="text-[11px] text-slate-400 text-center">Select one or more transactions above to generate a combined bill.</p>`;
+    }
+  }
+  function openMultiBillModal(partyKey: string, preselectTxId?: string, displayName?: string, displayEmail?: string) {
+    multiBillPartyKey = String(partyKey || '');
+    const partyTxs = (Array.isArray(state.transactions) ? state.transactions : []).filter((t: any) => !multiBillPartyKey || resolvePartyKey(t) === multiBillPartyKey);
+    multiBillPartyName = displayName || partyTxs[0]?.party || 'Party';
+    multiBillPartyEmail = displayEmail || partyTxs.find((t: any) => t?.partyEmail)?.partyEmail || '';
+    const subEl = document.getElementById('mb-party-subtitle');
+    if (subEl) subEl.textContent = `${multiBillPartyName}${multiBillPartyEmail ? ` • ${multiBillPartyEmail}` : ''} • Select entries across any dates`;
+    const fromEl = document.getElementById('mb-date-from') as HTMLInputElement | null;
+    const toEl = document.getElementById('mb-date-to') as HTMLInputElement | null;
+    const notesEl = document.getElementById('mb-notes') as HTMLInputElement | null;
+    if (fromEl) fromEl.value = '';
+    if (toEl) toEl.value = '';
+    if (notesEl) notesEl.value = '';
+    multiBillSelectedIds = preselectTxId
+      ? new Set([String(preselectTxId)])
+      : new Set(partyTxs.map((t: any) => String(t.id)));
+    renderMultiBillList();
+    openModal('multi-bill-modal');
+  }
+  function openMultiBillFromDetail() {
+    const t = state.transactions.find((x: any) => x.id === currentDetailTxId);
+    if (!t) return;
+    closeModal('tx-detail-modal');
+    openMultiBillModal(resolvePartyKey(t), String(t.id), String(t.party || ''), String(t.partyEmail || ''));
+  }
+  function toggleMultiBillTx(txId: string) {
+    const id = String(txId || '');
+    if (multiBillSelectedIds.has(id)) multiBillSelectedIds.delete(id);
+    else multiBillSelectedIds.add(id);
+    renderMultiBillList();
+  }
+  function setMultiBillSelectAll(checked: boolean) {
+    const candidates = getMultiBillCandidates();
+    if (checked) candidates.forEach((t: any) => multiBillSelectedIds.add(String(t.id)));
+    else candidates.forEach((t: any) => multiBillSelectedIds.delete(String(t.id)));
+    renderMultiBillList();
+  }
+  function onMultiBillDateFilterChange() {
+    renderMultiBillList();
+  }
+  function submitMultiBill(e: any) {
+    e.preventDefault();
+    const selected = getMultiBillCandidates().filter((t: any) => multiBillSelectedIds.has(String(t.id)));
+    if (!selected.length) {
+      showToast('Select at least one transaction', 'error');
+      return;
+    }
+    const notes = String((document.getElementById('mb-notes') as HTMLInputElement | null)?.value || '').trim();
+    const record = createMultiBillRecord(selected, state, {
+      partyKey: multiBillPartyKey,
+      party: multiBillPartyName,
+      partyEmail: multiBillPartyEmail,
+      notes,
+    });
+    if (!Array.isArray(state.bills)) state.bills = [];
+    state.bills.unshift(record);
+    saveState();
+    closeModal('multi-bill-modal');
+    renderAll();
+    showBillInModal(record.bill, record.billSig);
+    showToast(`Combined bill created (${selected.length} ${selected.length === 1 ? 'entry' : 'entries'})`);
+  }
   function openPublicBill() {
+    if (currentActiveBill?.bill) {
+      window.open(getBillUrl(currentActiveBill.bill.billId), '_blank', 'noopener,noreferrer');
+      return;
+    }
     const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
     if (ensureBillRecord(t, state)) saveState();
     window.open(getBillUrl(getBillId(t)), '_blank', 'noopener,noreferrer');
   }
   function shareBill() {
-    const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
-    if (ensureBillRecord(t, state)) saveState();
-    const bill = t.bill;
+    let bill: BillSnapshot | null = currentActiveBill?.bill || null;
+    if (!bill) {
+      const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
+      if (ensureBillRecord(t, state)) saveState();
+      bill = t.bill;
+    }
+    if (!bill) return;
     const fullUrl = getBillUrl(bill.billId);
-    const { grandTotal } = getBillTotals(bill);
-    const itemLines = bill.items.length
-      ? bill.items.map(it => `• ${it.itemName} × ${it.qty} = ${formatINR(Number(it.price || 0) * Number(it.qty || 0))}`).join('\n')
-      : `• General ${bill.type === 'in' ? 'Receipt' : 'Payment'} = ${formatINR(bill.amount)}`;
+    const { grandTotal, isMixed, totalIn, totalOut, netBalance } = getBillTotals(bill);
+    const multi = isMultiBill(bill);
+    const lineItems = multi
+      ? (bill.transactions || []).map((ln) => `• ${formatBillDate(ln.date)} [${ln.type === 'in' ? 'IN' : 'OUT'}] ${ln.particulars || 'Entry'} = ${formatINR(ln.amount)}`).join('\n')
+      : (bill.items.length
+          ? bill.items.map(it => `• ${it.itemName} × ${it.qty} = ${formatINR(Number(it.price || 0) * Number(it.qty || 0))}`).join('\n')
+          : `• General ${bill.type === 'in' ? 'Receipt' : 'Payment'} = ${formatINR(bill.amount)}`);
+    const paymentLines = Array.isArray(bill.payments) && bill.payments.some((p) => Boolean(p.date))
+      ? bill.payments.filter((p) => Number(p.amount) > 0).map((p) => `${p.mode}${p.date ? ` (${formatBillDate(p.date)})` : ''}: ${formatINR(p.amount)}`).join(', ')
+      : (bill.mode || 'Cash');
     const text = [
       `*${bill.business.name || 'Denapawna'}*`,
       bill.business.address || '',
       bill.business.phone || '',
       `Receipt: #${getInvoiceNumber(bill)}`,
       `Bill ID: ${bill.billId}`,
-      `Date: ${formatBillDate(bill.date)}`,
-      `${bill.type === 'in' ? 'Received From' : 'Given To'}: ${bill.party}`,
-      `Payment Mode: ${bill.mode || 'Cash'}`,
+      `${multi && bill.dateFrom && bill.dateTo && bill.dateFrom !== bill.dateTo ? 'Period' : 'Date'}: ${formatBillDateRange(bill)}`,
+      `${isMixed ? 'Party' : (bill.type === 'in' ? 'Received From' : 'Given To')}: ${bill.party}`,
+      `Payment Mode: ${paymentLines}`,
       '',
-      itemLines,
+      lineItems,
       '',
-      `Total: *${formatINR(grandTotal)}*`,
+      ...(isMixed
+        ? [`Total Received: +${formatINR(totalIn)}`, `Total Given: -${formatINR(totalOut)}`, `Net (${netBalance >= 0 ? 'Received' : 'Given'}): *${formatINR(grandTotal)}*`]
+        : [`Total: *${formatINR(grandTotal)}*`]),
       bill.notes ? `Note: ${bill.notes}` : '',
       '',
       `Verify genuineness: ${fullUrl}`,
@@ -1942,6 +2297,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
               ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
+              ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isIn ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
             </div>
             <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
@@ -2080,11 +2436,60 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     return { allocations, total: round2(allocations.reduce((s, a) => s + a.amount, 0)), leftover: Math.max(0, left) };
   }
+  function getDuePaymentsTotal() {
+    return Math.round(duePaymentRows.reduce((s, r) => s + (Number(r.amount) || 0), 0) * 100) / 100;
+  }
+  function renderDuePaymentRows() {
+    const wrap = document.getElementById('due-payments-list');
+    if (!wrap) return;
+    wrap.innerHTML = duePaymentRows.map((row, idx) => `
+      <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-[1fr_auto_auto${duePaymentRows.length > 1 ? '_auto' : ''}] gap-1.5 items-center">
+        <input type="date" value="${escapeHtml(row.date)}" onchange="updateDuePaymentRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <select onchange="updateDuePaymentRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+          ${DUE_PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${row.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+        </select>
+        <input type="number" step="0.01" min="0.01" value="${row.amount > 0 ? row.amount : ''}" oninput="updateDuePaymentRow(${idx}, 'amount', this.value)" placeholder="₹0.00" aria-label="Payment amount" required class="w-24 px-2 py-1.5 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        ${duePaymentRows.length > 1 ? `<button type="button" onclick="removeDuePaymentRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
+      </div>`).join('');
+  }
+  function addDuePaymentRow() {
+    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
+    const pendingTotal = getPendingDues(kind, key).reduce((s, d) => s + d.remaining, 0);
+    const rem = Math.max(0, Math.round((pendingTotal - getDuePaymentsTotal()) * 100) / 100);
+    duePaymentRows.push({ date: todayISO(), mode: dueMode || 'Cash', amount: rem });
+    renderDuePaymentRows();
+    updateDuePreview();
+  }
+  function updateDuePaymentRow(idx: number, field: 'date' | 'mode' | 'amount', val: string) {
+    const row = duePaymentRows[idx];
+    if (!row) return;
+    if (field === 'amount') row.amount = Math.max(0, parseFloat(val) || 0);
+    else if (field === 'date') row.date = val;
+    else { row.mode = DUE_PAYMENT_MODE_OPTIONS.includes(val) ? val : 'Cash'; dueMode = row.mode; }
+    updateDuePreview();
+  }
+  function removeDuePaymentRow(idx: number) {
+    if (duePaymentRows.length <= 1) return;
+    duePaymentRows.splice(idx, 1);
+    renderDuePaymentRows();
+    updateDuePreview();
+  }
+  function fillFullDueAmount() {
+    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
+    const pendingTotal = Math.round(getPendingDues(kind, key).reduce((s, d) => s + d.remaining, 0) * 100) / 100;
+    if (pendingTotal > 0) {
+      duePaymentRows = [{ date: duePaymentRows[0]?.date || todayISO(), mode: duePaymentRows[0]?.mode || 'Cash', amount: pendingTotal }];
+      renderDuePaymentRows();
+      updateDuePreview();
+    }
+  }
   function openDueModal(kind: PartyKind, key: string) {
     const party = getPartiesByKind(kind).find(p => p.key === key);
     if (!party) return;
     const dues = getPendingDues(kind, key);
-    const pendingTotal = dues.reduce((s, e) => s + e.remaining, 0);
+    const pendingTotal = Math.round(dues.reduce((s, e) => s + e.remaining, 0) * 100) / 100;
     if (pendingTotal <= 0.004) { showToast('No pending dues to clear'); return; }
     const meta = PARTY_META[kind];
     const isCollect = kind === 'buyers';
@@ -2092,18 +2497,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     set('due-kind', kind);
     set('due-key', key);
     set('due-party-name', party.name);
+    set('due-party-email', party.email || (key.includes('@') ? key : ''));
     set('due-total', String(pendingTotal));
-    set('due-amount', pendingTotal.toFixed(2));
-    set('due-date', todayISO());
     set('due-notes', '');
+    dueMode = 'Cash';
+    duePaymentRows = [{ date: todayISO(), mode: 'Cash', amount: pendingTotal }];
     const titleEl = document.getElementById('due-modal-title');
     if (titleEl) titleEl.textContent = isCollect ? 'Collect Due' : 'Pay Due';
     const subtitleEl = document.getElementById('due-modal-subtitle');
     if (subtitleEl) { subtitleEl.textContent = `${meta.singular}: ${party.name} • oldest dues cleared first`; subtitleEl.className = `text-[11px] ${meta.subtext} mt-0.5`; }
     const headerEl = document.getElementById('due-modal-header');
-    if (headerEl) headerEl.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between`;
+    if (headerEl) headerEl.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between shrink-0`;
     const submitEl = document.getElementById('due-submit-btn');
-    if (submitEl) { submitEl.textContent = isCollect ? 'Collect Due' : 'Pay Due'; submitEl.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm transition cursor-pointer`; }
+    if (submitEl) { submitEl.textContent = isCollect ? 'Collect Due' : 'Pay Due'; submitEl.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`; }
     const summaryEl = document.getElementById('due-summary');
     if (summaryEl) {
       summaryEl.innerHTML = `
@@ -2115,36 +2521,60 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <p class="text-[10px] font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">Oldest: ${escapeHtml(dues[0].date)}</p>
         </div>`;
     }
+    renderDuePaymentRows();
     updateDuePreview();
     openModal('due-modal');
-    setTimeout(() => (document.getElementById('due-amount') as HTMLInputElement | null)?.focus(), 50);
   }
   function updateDuePreview() {
     const preview = document.getElementById('due-preview');
+    const submitEl = document.getElementById('due-submit-btn') as HTMLButtonElement | null;
     if (!preview) return;
     const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const isCollect = kind === 'buyers';
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
-    const pendingTotal = Number((document.getElementById('due-total') as HTMLInputElement | null)?.value) || 0;
-    const entered = parseFloat((document.getElementById('due-amount') as HTMLInputElement | null)?.value) || 0;
     const dues = getPendingDues(kind, key);
-    if (!dues.length) { preview.innerHTML = ''; return; }
-    if (entered <= 0) {
-      preview.innerHTML = `<p class="text-[11px] font-semibold text-slate-400">Enter an amount to see the oldest-first clearing plan.</p>`;
+    const pendingTotal = Math.round(dues.reduce((s, e) => s + e.remaining, 0) * 100) / 100;
+    const totalEntered = getDuePaymentsTotal();
+    if (!dues.length) {
+      preview.innerHTML = '';
+      if (submitEl) submitEl.disabled = true;
       return;
     }
-    if (entered > pendingTotal + 0.004) {
-      preview.innerHTML = `<p class="text-[11px] font-bold text-rose-600 dark:text-rose-400">Amount exceeds pending dues (${formatINR(pendingTotal)}).</p>`;
+    if (totalEntered <= 0) {
+      preview.innerHTML = `<p class="text-[11px] font-semibold text-slate-400">Enter payment amount(s) to see the oldest-first clearing plan.</p>`;
+      if (submitEl) { submitEl.disabled = true; submitEl.textContent = isCollect ? 'Collect Due' : 'Pay Due'; }
       return;
     }
-    const { allocations } = allocateFIFO(dues, entered);
+    if (totalEntered > pendingTotal + 0.004) {
+      preview.innerHTML = `<p class="text-[11px] font-bold text-rose-600 dark:text-rose-400">Total payments (${formatINR(totalEntered)}) exceed pending dues (${formatINR(pendingTotal)}).</p>`;
+      if (submitEl) submitEl.disabled = true;
+      return;
+    }
+    if (submitEl) {
+      submitEl.disabled = false;
+      const validCount = duePaymentRows.filter(r => r.amount > 0).length;
+      submitEl.textContent = validCount > 1
+        ? `${isCollect ? 'Collect' : 'Pay'} ${formatINR(totalEntered)} (${validCount} dates)`
+        : `${isCollect ? 'Collect' : 'Pay'} ${formatINR(totalEntered)}`;
+    }
+    const { allocations, total } = allocateFIFO(dues, totalEntered);
+    const remainingAfter = Math.max(0, Math.round((pendingTotal - total) * 100) / 100);
     preview.innerHTML = `
       <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clears oldest date first, one by one</p>
       <div class="space-y-1">
-        ${allocations.map((a, i) => `
+        ${allocations.map((a, i) => {
+          const hit = dues.find(d => d.tx.id === a.txId);
+          const part = hit ? formatTxParticulars(hit.tx) : '';
+          return `
           <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 text-[11px]">
-            <span class="font-semibold text-slate-600 dark:text-slate-300 truncate">${i + 1}. ${escapeHtml(a.date || 'No date')} <span class="text-[10px] text-slate-400">${a.full ? '(cleared)' : `of ${formatINR(a.entryAmount)}`}</span></span>
+            <span class="font-semibold text-slate-600 dark:text-slate-300 truncate">${i + 1}. ${escapeHtml(formatBillDate(a.date) || 'No date')}${part ? ` • ${escapeHtml(part)}` : ''} <span class="text-[10px] ${a.full ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-amber-600 dark:text-amber-400'}">${a.full ? '(cleared)' : `(partial of ${formatINR(a.entryAmount)})`}</span></span>
             <span class="font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">${formatINR(a.amount)}</span>
-          </div>`).join('')}
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold">
+        <span class="text-slate-500 dark:text-slate-400">Remaining due after ${duePaymentRows.length > 1 ? 'all payments' : 'this'}</span>
+        <span class="${remainingAfter > 0.004 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}">${formatINR(remainingAfter)}</span>
       </div>`;
   }
   async function submitDueSettlement(e: Event) {
@@ -2152,39 +2582,58 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
     const partyName = (document.getElementById('due-party-name') as HTMLInputElement | null)?.value.trim() || key;
-    const pendingTotal = Number((document.getElementById('due-total') as HTMLInputElement | null)?.value) || 0;
-    const amount = parseFloat((document.getElementById('due-amount') as HTMLInputElement | null)?.value) || 0;
-    const date = (document.getElementById('due-date') as HTMLInputElement | null)?.value || todayISO();
+    const partyEmail = (document.getElementById('due-party-email') as HTMLInputElement | null)?.value.trim() || (key.includes('@') ? key : '');
     const notes = (document.getElementById('due-notes') as HTMLInputElement | null)?.value.trim() || '';
-    if (amount <= 0) { showToast('Enter an amount greater than 0', 'error'); return; }
-    if (amount > pendingTotal + 0.004) { showToast(`Amount exceeds pending dues (${formatINR(pendingTotal)})`, 'error'); return; }
     const dues = getPendingDues(kind, key);
-    const { allocations, total } = allocateFIFO(dues, amount);
-    if (!allocations.length) { showToast('No pending dues to clear', 'error'); return; }
+    const pendingTotal = Math.round(dues.reduce((s, d) => s + d.remaining, 0) * 100) / 100;
+    if (pendingTotal <= 0.004) { showToast('No pending dues to clear', 'error'); closeModal('due-modal'); return; }
+    const validRows = duePaymentRows
+      .filter(r => Number(r.amount) > 0 && r.date)
+      .map(r => ({ date: r.date, mode: DUE_PAYMENT_MODE_OPTIONS.includes(r.mode) ? r.mode : 'Cash', amount: Math.round(Number(r.amount) * 100) / 100 }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (!validRows.length) { showToast('Enter at least one valid payment date and amount', 'error'); return; }
+    const totalEntered = Math.round(validRows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+    if (totalEntered > pendingTotal + 0.004) { showToast(`Total payments exceed pending dues (${formatINR(pendingTotal)})`, 'error'); return; }
+
     const isCollect = kind === 'buyers';
-    const tx = {
-      id: uid(),
-      createdAt: new Date().toISOString(),
-      type: isCollect ? 'in' : 'out',
-      amount: total,
-      date,
-      party: partyName,
-      partyEmail: key.includes('@') ? key : '',
-      mode: 'Cash',
-      modes: ['Cash'],
-      payments: [{ mode: 'Cash', amount: total }],
-      notes,
-      isDueSettlement: true,
-      settlementKind: isCollect ? 'collect' : 'pay',
-      allocations: allocations.map(a => ({ txId: a.txId, amount: a.amount })),
-    };
-    ensureBillRecord(tx, state);
-    state.transactions.unshift(tx);
+    // Allocate FIFO per payment date against remaining balances so each payment record is exact.
+    const simDues = dues.map(d => ({ ...d }));
+    let totalRecorded = 0;
+    let totalAllocs = 0;
+    for (const row of validRows) {
+      const activeDues = simDues.filter(d => d.remaining > 0.004);
+      const { allocations, total } = allocateFIFO(activeDues, row.amount);
+      if (!allocations.length) continue;
+      allocations.forEach(a => {
+        const hit = simDues.find(d => d.tx.id === a.txId);
+        if (hit) hit.remaining = Math.max(0, Math.round((hit.remaining - a.amount) * 100) / 100);
+      });
+      const tx = {
+        id: uid(),
+        createdAt: new Date().toISOString(),
+        type: isCollect ? 'in' : 'out',
+        amount: total,
+        date: row.date,
+        party: partyName,
+        partyEmail,
+        mode: row.mode,
+        modes: [row.mode],
+        payments: [{ mode: row.mode, amount: total, date: row.date }],
+        notes,
+        isDueSettlement: true,
+        settlementKind: isCollect ? 'collect' : 'pay',
+        allocations: allocations.map(a => ({ txId: a.txId, amount: a.amount })),
+      };
+      ensureBillRecord(tx, state);
+      state.transactions.unshift(tx);
+      totalRecorded += total;
+      totalAllocs += allocations.length;
+    }
     recalculateSettlements();
     saveState();
     closeModal('due-modal');
     renderAll();
-    showToast(`${isCollect ? 'Collected' : 'Paid'} ${formatINR(total)} across ${allocations.length} ${allocations.length === 1 ? 'entry' : 'entries'} (oldest first)`);
+    showToast(`${isCollect ? 'Collected' : 'Paid'} ${formatINR(Math.round(totalRecorded * 100) / 100)} across ${validRows.length} ${validRows.length === 1 ? 'date' : 'dates'} (${totalAllocs} ${totalAllocs === 1 ? 'allocation' : 'allocations'})`);
   }
 
   function renderPartyLedgerHtml(kind: PartyKind, party: ReturnType<typeof getPartiesByKind>[number]): string {
@@ -2226,7 +2675,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           const settlementMeta = t.isDueSettlement && Array.isArray(t.allocations) ? ` • Cleared ${t.allocations.length} ${t.allocations.length === 1 ? 'due' : 'dues'}` : '';
           const rowTitle = part || (t.isDueSettlement ? (kind === 'buyers' ? 'Due Collected' : 'Due Paid') : (isIn ? 'Payment Received' : 'Payment Given'));
           return `
-            <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+            <div onclick="openTxDetailModal(${jsArg(t.id)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
@@ -2255,13 +2704,51 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           : `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">Cleared</span>`}
       </div>`;
 
+    const savedBills = (Array.isArray(state.bills) ? state.bills : [])
+      .filter((b: any) => b?.partyKey === party.key && b?.bill);
+    const savedBillsHtml = savedBills.length
+      ? `<div class="space-y-2">
+          <div class="flex items-center justify-between px-1">
+            <p class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Saved Combined Bills</p>
+            <span class="text-[10px] font-bold text-slate-400">${savedBills.length}</span>
+          </div>
+          ${savedBills.map((b: any) => {
+            const count = Array.isArray(b.bill.transactions) ? b.bill.transactions.length : 0;
+            const { grandTotal, isMixed } = getBillTotals(b.bill);
+            return `
+            <div class="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+              <button type="button" onclick="openSavedBill(${jsArg(b.billId)})" class="min-w-0 flex-1 text-left cursor-pointer">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-mono font-extrabold text-emerald-700 dark:text-emerald-400">#${escapeHtml(getInvoiceNumber(b.bill))}</span>
+                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${count} ${count === 1 ? 'txn' : 'txns'}</span>
+                </div>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">${escapeHtml(formatBillDateRange(b.bill))}${b.bill.notes ? ` • ${escapeHtml(b.bill.notes)}` : ''}</p>
+              </button>
+              <div class="flex items-center gap-2 shrink-0">
+                <div class="text-right">
+                  <p class="text-xs font-extrabold whitespace-nowrap">${formatINR(grandTotal)}</p>
+                  <p class="text-[9px] font-bold text-slate-400">${isMixed ? 'Net' : 'Total'}</p>
+                </div>
+                <button type="button" onclick="deleteSavedBill(${jsArg(b.billId)})" aria-label="Delete saved bill" class="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 flex items-center justify-center transition cursor-pointer">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                </button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>`
+      : '';
+
     return `
       <div class="space-y-2.5">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <button type="button" onclick="closePartyLedger('${kind}')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
             Back to ${meta.title}
           </button>
+          ${party.txs.length ? `<button type="button" onclick="openMultiBillModal(${jsArg(party.key)}, '', ${jsArg(party.name)}, ${jsArg(party.email || '')})" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+            Create Bill
+          </button>` : ''}
         </div>
 
         <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
@@ -2296,6 +2783,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         </div>
 
         ${dueBannerHtml}
+
+        ${savedBillsHtml}
 
         <div class="flex items-center justify-between px-1">
           <p class="text-xs font-extrabold uppercase tracking-wider text-slate-400">User Ledger</p>
@@ -2396,7 +2885,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

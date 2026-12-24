@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchKhataStateFromCloud, isSupabaseConfigured } from '../../../lib/supabase';
 import {
-  findTransactionByBillId,
-  formatBillDate,
+  findBillRecordById,
+  formatBillDateRange,
   formatINR,
   getBillUrl,
   getInvoiceNumber,
+  isMultiBill,
   normalizeBillLookup,
-  verifyBillRecord,
+  verifyBillSnapshot,
 } from '../../../lib/bills';
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
@@ -82,9 +83,9 @@ export default function BillPage({ billId }: { billId: string }) {
     return () => { cancelled = true; };
   }, []);
 
-  const tx = !loading && billId ? findTransactionByBillId(state, billId) : null;
-  const verification = tx ? verifyBillRecord(tx) : null;
-  const bill = tx?.bill;
+  const found = !loading && billId ? findBillRecordById(state, billId) : null;
+  const bill = found?.bill;
+  const verification = found ? verifyBillSnapshot(found.bill, found.billSig) : null;
   const fullUrl = bill ? getBillUrl(bill.billId) : '';
   const sheetHtml = bill && verification
     ? renderBillSheetHtml(bill, { verifyCode: verification.code, fullUrl })
@@ -119,7 +120,7 @@ export default function BillPage({ billId }: { billId: string }) {
     ? 'lookup'
     : loading
       ? 'loading'
-      : !tx || !bill
+      : !found || !bill
         ? 'not-found'
         : verification?.status === 'verified'
           ? 'verified'
@@ -127,7 +128,9 @@ export default function BillPage({ billId }: { billId: string }) {
             ? 'tampered'
             : 'unsigned';
 
-  const { grandTotal } = bill ? getBillTotals(bill) : { grandTotal: 0 };
+  const { grandTotal, isMixed } = bill ? getBillTotals(bill) : { grandTotal: 0, isMixed: false };
+  const multi = isMultiBill(bill);
+  const hasDateRange = multi && bill?.dateFrom && bill?.dateTo && bill.dateFrom !== bill.dateTo;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -252,8 +255,9 @@ export default function BillPage({ billId }: { billId: string }) {
                   ['Bill ID', bill.billId],
                   ['Verify Code', verification.code],
                   ['Invoice No.', `#${getInvoiceNumber(bill)}`],
-                  ['Amount', formatINR(grandTotal)],
-                  ['Date', formatBillDate(bill.date)],
+                  [isMixed ? 'Net Amount' : 'Amount', formatINR(grandTotal)],
+                  [hasDateRange ? 'Period' : 'Date', formatBillDateRange(bill)],
+                  ...(multi ? [['Transactions', `${bill.transactions?.length || 0} entries`]] : []),
                   ['Party', bill.party],
                   ['Business', bill.business?.name || 'Denapawna'],
                   ['Record Source', source === 'cloud' ? 'Denapawna Cloud' : 'This device only'],

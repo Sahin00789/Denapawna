@@ -1,4 +1,4 @@
-import { amountInWordsINR, escapeHtml, formatBillDate, formatINR, getInvoiceNumber, type BillSnapshot } from './bills';
+import { amountInWordsINR, escapeHtml, formatBillDate, formatBillDateRange, formatINR, getInvoiceNumber, isMultiBill, type BillSnapshot } from './bills';
 
 export interface BillSheetOptions {
   verifyCode: string;
@@ -6,6 +6,15 @@ export interface BillSheetOptions {
 }
 
 export function getBillTotals(bill: BillSnapshot) {
+  const multi = isMultiBill(bill);
+  const totalIn = Number(bill.totalIn || 0);
+  const totalOut = Number(bill.totalOut || 0);
+  const netBalance = Number(bill.netBalance ?? (totalIn - totalOut));
+  const isMixed = multi && totalIn > 0 && totalOut > 0;
+  if (isMixed) {
+    const absNet = Math.abs(netBalance);
+    return { subtotal: absNet, grandTotal: absNet, taxHtml: '', isMixed: true, totalIn, totalOut, netBalance };
+  }
   const subtotal = Number(bill.amount || 0);
   const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
   let grandTotal = subtotal;
@@ -20,46 +29,157 @@ export function getBillTotals(bill: BillSnapshot) {
       taxHtml = `<div class="flex justify-between text-slate-500"><span>Includes ${escapeHtml(tax.label)} (${tax.rate}%)</span><span>${formatINR(taxAmt)}</span></div>`;
     }
   }
-  return { subtotal, grandTotal, taxHtml };
+  return { subtotal, grandTotal, taxHtml, isMixed: false, totalIn, totalOut, netBalance };
 }
 
 /** Renders the exact same bill sheet for the dashboard modal and the public verification page. */
 export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): string {
+  const multi = isMultiBill(bill);
   const isIn = bill.type === 'in';
   const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
-  const { subtotal, grandTotal, taxHtml } = getBillTotals(bill);
-  const docTitle = tax.enabled ? 'TAX INVOICE' : (isIn ? 'RECEIPT' : 'PAYMENT VOUCHER');
+  const { subtotal, grandTotal, taxHtml, isMixed, totalIn, totalOut, netBalance } = getBillTotals(bill);
+  const docTitle = multi
+    ? (isMixed ? 'STATEMENT BILL' : (tax.enabled ? 'TAX INVOICE' : (isIn ? 'COMBINED RECEIPT' : 'COMBINED VOUCHER')))
+    : (tax.enabled ? 'TAX INVOICE' : (isIn ? 'RECEIPT' : 'PAYMENT VOUCHER'));
   const invNo = getInvoiceNumber(bill);
-  const formattedDate = formatBillDate(bill.date);
+  const hasDateRange = multi && bill.dateFrom && bill.dateTo && bill.dateFrom !== bill.dateTo;
+  const formattedDate = multi ? formatBillDateRange(bill) : formatBillDate(bill.date);
   const itemsList = Array.isArray(bill.items) && bill.items.length > 0
     ? bill.items
     : [];
   const totalQty = itemsList.reduce((s, it) => s + Number(it.qty || 0), 0);
-  const itemsRows = itemsList.length > 0
-    ? itemsList.map((it, idx) => {
-        const qty = Number(it.qty || 0);
-        const rate = Number(it.price || 0);
-        return `<tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800">
-          <td class="py-2.5 pl-2.5 pr-1 text-slate-400 font-semibold">${idx + 1}</td>
-          <td class="py-2.5 pr-2 font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(it.itemName)}</td>
-          <td class="py-2.5 px-1.5 text-center text-slate-600 dark:text-slate-300 whitespace-nowrap">${qty}${it.unit ? ` <span class="text-[10px] text-slate-400">${escapeHtml(it.unit)}</span>` : ''}</td>
-          <td class="py-2.5 px-1.5 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">${formatINR(rate)}</td>
-          <td class="py-2.5 pl-2 pr-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(rate * qty)}</td>
-        </tr>`;
-      }).join('')
-    : `<tr class="border-t border-slate-100 dark:border-slate-800">
-        <td class="py-2.5 pl-2.5 pr-1 text-slate-400 font-semibold">1</td>
-        <td class="py-2.5 pr-2 font-semibold text-slate-700 dark:text-slate-200" colspan="3">General ${isIn ? 'Payment Received' : 'Payment Given'}</td>
-        <td class="py-2.5 pl-2 pr-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(subtotal)}</td>
+
+  let tableHtml = '';
+  if (multi) {
+    const txLines = bill.transactions || [];
+    const txRows = txLines.map((ln, idx) => {
+      const lnIn = ln.type === 'in';
+      const detailTitle = ln.particulars || (lnIn ? 'Payment Received' : 'Payment Given');
+      const itemsSub = Array.isArray(ln.items) && ln.items.length > 1
+        ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">${ln.items.map((it) => `${escapeHtml(it.itemName)} × ${it.qty} (${formatINR(Number(it.price || 0) * Number(it.qty || 0))})`).join(' • ')}</p>`
+        : '';
+      const noteSub = ln.notes
+        ? `<p class="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5 leading-snug">Note: ${escapeHtml(ln.notes)}</p>`
+        : '';
+      return `<tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800 align-top">
+        <td class="py-2.5 pl-2.5 pr-1.5 whitespace-nowrap font-semibold text-slate-700 dark:text-slate-200">${escapeHtml(formatBillDate(ln.date))}</td>
+        <td class="py-2.5 pr-2 min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${isMixed ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-wider shrink-0 ${lnIn ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'}">${lnIn ? 'IN' : 'OUT'}</span>` : ''}
+            <span class="font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(detailTitle)}</span>
+          </div>
+          ${itemsSub}
+          ${noteSub}
+        </td>
+        <td class="py-2.5 px-1.5 text-center text-slate-600 dark:text-slate-300 whitespace-nowrap">${escapeHtml(ln.mode || 'Cash')}</td>
+        <td class="py-2.5 pl-2 pr-2.5 text-right font-bold whitespace-nowrap ${isMixed ? (lnIn ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400') : 'text-slate-900 dark:text-white'}">${isMixed ? (lnIn ? '+' : '-') : ''}${formatINR(ln.amount)}</td>
       </tr>`;
+    }).join('');
+    tableHtml = `
+      <table class="w-full text-xs">
+        <thead class="bg-slate-50 dark:bg-slate-800/80">
+          <tr class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <th class="py-2 pl-2.5 pr-1.5 text-left">Date</th>
+            <th class="py-2 pr-2 text-left">Details</th>
+            <th class="py-2 px-1.5 text-center">Mode</th>
+            <th class="py-2 pl-2 pr-2.5 text-right">Amount</th>
+          </tr>
+        </thead>
+        <tbody>${txRows}</tbody>
+        <tfoot class="bg-slate-50/80 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-500">
+          <tr>
+            <td class="py-1.5 pl-2.5 pr-2" colspan="2">${txLines.length} ${txLines.length === 1 ? 'transaction' : 'transactions'}${hasDateRange ? ` • ${escapeHtml(formattedDate)}` : ''}</td>
+            <td class="py-1.5 px-1.5 text-center">${totalQty > 0 ? `Qty: ${totalQty}` : ''}</td>
+            <td class="py-1.5 pl-2 pr-2.5 text-right"></td>
+          </tr>
+        </tfoot>
+      </table>`;
+  } else {
+    const itemsRows = itemsList.length > 0
+      ? itemsList.map((it, idx) => {
+          const qty = Number(it.qty || 0);
+          const rate = Number(it.price || 0);
+          return `<tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800">
+            <td class="py-2.5 pl-2.5 pr-1 text-slate-400 font-semibold">${idx + 1}</td>
+            <td class="py-2.5 pr-2 font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(it.itemName)}</td>
+            <td class="py-2.5 px-1.5 text-center text-slate-600 dark:text-slate-300 whitespace-nowrap">${qty}${it.unit ? ` <span class="text-[10px] text-slate-400">${escapeHtml(it.unit)}</span>` : ''}</td>
+            <td class="py-2.5 px-1.5 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">${formatINR(rate)}</td>
+            <td class="py-2.5 pl-2 pr-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(rate * qty)}</td>
+          </tr>`;
+        }).join('')
+      : `<tr class="border-t border-slate-100 dark:border-slate-800">
+          <td class="py-2.5 pl-2.5 pr-1 text-slate-400 font-semibold">1</td>
+          <td class="py-2.5 pr-2 font-semibold text-slate-700 dark:text-slate-200" colspan="3">General ${isIn ? 'Payment Received' : 'Payment Given'}</td>
+          <td class="py-2.5 pl-2 pr-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(subtotal)}</td>
+        </tr>`;
+    tableHtml = `
+      <table class="w-full text-xs">
+        <thead class="bg-slate-50 dark:bg-slate-800/80">
+          <tr class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <th class="py-2 pl-2.5 pr-1 text-left w-7">#</th>
+            <th class="py-2 pr-2 text-left">Item</th>
+            <th class="py-2 px-1.5 text-center">Qty</th>
+            <th class="py-2 px-1.5 text-right">Rate</th>
+            <th class="py-2 pl-2 pr-2.5 text-right">Amount</th>
+          </tr>
+        </thead>
+        <tbody>${itemsRows}</tbody>
+        ${itemsList.length > 0 ? `<tfoot class="bg-slate-50/80 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-500">
+          <tr>
+            <td class="py-1.5 pl-2.5 pr-2" colspan="2">${itemsList.length} ${itemsList.length === 1 ? 'item' : 'items'}</td>
+            <td class="py-1.5 px-1.5 text-center">Total Qty: ${totalQty}</td>
+            <td class="py-1.5 pl-2 pr-2.5 text-right" colspan="2"></td>
+          </tr>
+        </tfoot>` : ''}
+      </table>`;
+  }
 
   const paymentsList = Array.isArray(bill.payments) ? bill.payments.filter((p) => Number(p.amount) > 0) : [];
-  const paymentBadgesHtml = paymentsList.length > 1
-    ? paymentsList.map((p) => `<div class="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"><span class="font-bold text-slate-700 dark:text-slate-200">${escapeHtml(p.mode)}</span><span class="font-extrabold text-slate-900 dark:text-white">${formatINR(p.amount)}</span></div>`).join('')
+  const hasDatedPayments = paymentsList.some((p) => Boolean(p.date));
+  const paymentBadgesHtml = (paymentsList.length > 1 || hasDatedPayments)
+    ? paymentsList.map((p) => `<div class="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700"><span class="font-bold text-slate-700 dark:text-slate-200 truncate">${escapeHtml(p.mode)}${p.date ? ` <span class="text-[10px] font-medium text-slate-400">• ${escapeHtml(formatBillDate(p.date))}</span>` : ''}</span><span class="font-extrabold text-slate-900 dark:text-white shrink-0">${formatINR(p.amount)}</span></div>`).join('')
     : `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200">${escapeHtml(bill.mode || 'Cash')}</span>`;
 
   const paise = Math.round((grandTotal - Math.floor(grandTotal)) * 100);
   const wordsText = `Rupees ${amountInWordsINR(grandTotal)}${paise > 0 ? ` and ${amountInWordsINR(paise)} Paise` : ''} Only`;
+
+  const statusBadgeText = isMixed
+    ? `${bill.transactions?.length || 0} txns`
+    : (multi ? `${isIn ? 'Received' : 'Given'} • ${bill.transactions?.length || 0} txns` : (isIn ? 'Received' : 'Given'));
+  const badgeColorCls = isMixed
+    ? 'bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+    : (isIn
+        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+        : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800');
+  const dotColorCls = isMixed ? 'bg-teal-500' : (isIn ? 'bg-emerald-500' : 'bg-rose-500');
+  const netLabel = netBalance > 0.004 ? 'Net Received' : (netBalance < -0.004 ? 'Net Given' : 'Net Settled');
+
+  const totalsHtml = isMixed
+    ? `<div class="order-1 sm:order-2 space-y-1.5">
+        <div class="flex justify-between text-emerald-700 dark:text-emerald-400 px-1">
+          <span>Total Received</span>
+          <span class="font-bold">+${formatINR(totalIn)}</span>
+        </div>
+        <div class="flex justify-between text-rose-700 dark:text-rose-400 px-1">
+          <span>Total Given</span>
+          <span class="font-bold">-${formatINR(totalOut)}</span>
+        </div>
+        <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between gap-2 shadow-sm">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider">${netLabel}</span>
+          <span class="text-base sm:text-lg font-extrabold">${formatINR(grandTotal)}</span>
+        </div>
+      </div>`
+    : `<div class="order-1 sm:order-2 space-y-1.5">
+        <div class="flex justify-between text-slate-600 dark:text-slate-300 px-1">
+          <span>Subtotal</span>
+          <span class="font-semibold">${formatINR(subtotal)}</span>
+        </div>
+        ${taxHtml ? `<div class="px-1">${taxHtml}</div>` : ''}
+        <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between gap-2 shadow-sm">
+          <span class="text-[11px] font-extrabold uppercase tracking-wider">Grand Total</span>
+          <span class="text-base sm:text-lg font-extrabold">${formatINR(grandTotal)}</span>
+        </div>
+      </div>`;
 
   return `
     <div class="bill-sheet rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 shadow-sm">
@@ -75,9 +195,9 @@ export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions):
         <div class="text-right shrink-0 space-y-1">
           <p class="text-[10px] font-extrabold tracking-[0.16em] text-emerald-700 dark:text-emerald-400">${docTitle}</p>
           <p class="text-xs font-mono font-extrabold text-slate-800 dark:text-slate-100">#${escapeHtml(invNo)}</p>
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider ${isIn ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'}">
-            <span class="w-1.5 h-1.5 rounded-full ${isIn ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
-            ${isIn ? 'Received' : 'Given'}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider ${badgeColorCls}">
+            <span class="w-1.5 h-1.5 rounded-full ${dotColorCls}"></span>
+            ${escapeHtml(statusBadgeText)}
           </span>
         </div>
       </div>
@@ -85,44 +205,24 @@ export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions):
       <div class="p-4 sm:p-5 space-y-4">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
           <div class="min-w-0 space-y-0.5">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${isIn ? 'Received From' : 'Given To'}</p>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${isMixed ? 'Party' : (isIn ? 'Received From' : 'Given To')}</p>
             <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.party)}</p>
             ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(bill.partyEmail)}</p>` : ''}
           </div>
           <div class="sm:text-right space-y-1.5">
             <div>
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Date</p>
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${hasDateRange ? 'Period' : 'Date'}</p>
               <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">${escapeHtml(formattedDate)}</p>
             </div>
             <div class="space-y-1">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payment Mode</p>
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payment Mode${paymentsList.length > 1 ? 's' : ''}</p>
               <div class="${paymentsList.length > 1 ? 'space-y-1' : 'flex sm:justify-end'}">${paymentBadgesHtml}</div>
             </div>
           </div>
         </div>
 
         <div class="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <div class="overflow-x-auto">
-            <table class="w-full text-xs">
-              <thead class="bg-slate-50 dark:bg-slate-800/80">
-                <tr class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <th class="py-2 pl-2.5 pr-1 text-left w-7">#</th>
-                  <th class="py-2 pr-2 text-left">Item</th>
-                  <th class="py-2 px-1.5 text-center">Qty</th>
-                  <th class="py-2 px-1.5 text-right">Rate</th>
-                  <th class="py-2 pl-2 pr-2.5 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody>${itemsRows}</tbody>
-              ${itemsList.length > 0 ? `<tfoot class="bg-slate-50/80 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-500">
-                <tr>
-                  <td class="py-1.5 pl-2.5 pr-2" colspan="2">${itemsList.length} ${itemsList.length === 1 ? 'item' : 'items'}</td>
-                  <td class="py-1.5 px-1.5 text-center">Total Qty: ${totalQty}</td>
-                  <td class="py-1.5 pl-2 pr-2.5 text-right" colspan="2"></td>
-                </tr>
-              </tfoot>` : ''}
-            </table>
-          </div>
+          <div class="overflow-x-auto">${tableHtml}</div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
@@ -133,17 +233,7 @@ export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions):
             </div>
             ${bill.notes ? `<div class="p-2.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/40 text-[11px] text-slate-700 dark:text-slate-200"><span class="font-extrabold text-amber-700 dark:text-amber-300">Note:</span> ${escapeHtml(bill.notes)}</div>` : ''}
           </div>
-          <div class="order-1 sm:order-2 space-y-1.5">
-            <div class="flex justify-between text-slate-600 dark:text-slate-300 px-1">
-              <span>Subtotal</span>
-              <span class="font-semibold">${formatINR(subtotal)}</span>
-            </div>
-            ${taxHtml ? `<div class="px-1">${taxHtml}</div>` : ''}
-            <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between gap-2 shadow-sm">
-              <span class="text-[11px] font-extrabold uppercase tracking-wider">Grand Total</span>
-              <span class="text-base sm:text-lg font-extrabold">${formatINR(grandTotal)}</span>
-            </div>
-          </div>
+          ${totalsHtml}
         </div>
 
         <!-- QR AUTHENTICITY / GENUINENESS CHECK -->
