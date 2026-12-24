@@ -19,7 +19,15 @@ export default function BusinessWizardModal() {
             <form id="bw-step-2" data-onsubmit="completeBusinessWizard(event)" className="p-5 space-y-3 hidden">
               <input id="bw-name" type="text" required placeholder="Shop / Business Name" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
               <input id="bw-phone" type="text" placeholder="Business Phone" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-              <input id="bw-address" type="text" placeholder="Address / Location" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <input id="bw-address" type="text" placeholder="Address / Street / Landmark" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <div className="grid grid-cols-2 gap-2.5">
+                <input id="bw-city" type="text" placeholder="City / Area" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                <input id="bw-pincode" type="text" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" placeholder="Pincode (6 digits)" className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              </div>
+              <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-900/50 cursor-pointer">
+                <input id="bw-public-listed" type="checkbox" defaultChecked className="w-4 h-4 rounded accent-emerald-600 shrink-0" />
+                <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Show my in-stock products &amp; selling prices on the public Products portal</span>
+              </label>
               <div className="pt-1 flex gap-2">
                 <button type="button" data-onclick="showBusinessWizardStep(1)" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Back</button>
                 <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">Enable Features</button>

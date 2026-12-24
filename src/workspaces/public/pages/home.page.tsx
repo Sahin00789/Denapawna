@@ -48,7 +48,10 @@ export default function HomePage() {
           <a href="/dashboard" className="px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-bold text-slate-700 shadow-sm transition-colors text-center">
             Open Dashboard
           </a>
-          <a href="/bill" className="col-span-2 px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs sm:text-sm font-bold text-emerald-700 shadow-sm transition-colors text-center">
+          <a href="/products" className="px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs sm:text-sm font-bold text-teal-700 shadow-sm transition-colors text-center">
+            Find Products
+          </a>
+          <a href="/bill" className="px-3.5 py-2.5 sm:px-5 sm:py-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs sm:text-sm font-bold text-emerald-700 shadow-sm transition-colors text-center">
             Verify a Bill
           </a>
         </motion.div>

@@ -5,7 +5,7 @@ export default function SuppliersPage() {
     <SecondaryPageLayout
       id="view-suppliers"
       title="Suppliers"
-      subtitle="User-wise ledger, dues & stats"
+      subtitle="Input (purchase) ledger, dues & stats"
     >
       {/* SUMMARY STATS */}
       <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
@@ -26,7 +26,7 @@ export default function SuppliersPage() {
             <p id="suppliers-kpi-entries" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">0</p>
           </div>
           <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Given</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchases (In)</p>
             <p id="suppliers-kpi-total" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">₹0</p>
           </div>
         </div>

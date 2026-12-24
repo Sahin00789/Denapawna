@@ -92,7 +92,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       hasBusiness: false,
       tax: { enabled: false, label: 'GST', rate: 18, mode: 'exclusive', number: '' },
       user: { name: '', email: '', phone: '' },
-      business: { name: '', phone: '', address: '', inviteCode: '' },
+      business: { name: '', phone: '', address: '', city: '', pincode: '', publicListed: true, inviteCode: '' },
       categories: [],
       contacts: [],
       parties: [],
@@ -419,10 +419,40 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
 
   // BUSINESS & TAX
-  function openBusinessWizard(step = 1) { closeDrawer(); showBusinessWizardStep(step === 2 ? 2 : 1); document.getElementById('bw-name').value = state.business.name || ''; document.getElementById('bw-phone').value = state.business.phone || ''; document.getElementById('bw-address').value = state.business.address || ''; openModal('business-wizard-modal'); }
+  function openBusinessWizard(step = 1) {
+    closeDrawer();
+    showBusinessWizardStep(step === 2 ? 2 : 1);
+    (document.getElementById('bw-name') as HTMLInputElement).value = state.business.name || '';
+    (document.getElementById('bw-phone') as HTMLInputElement).value = state.business.phone || '';
+    (document.getElementById('bw-address') as HTMLInputElement).value = state.business.address || '';
+    const cityEl = document.getElementById('bw-city') as HTMLInputElement | null;
+    if (cityEl) cityEl.value = state.business.city || '';
+    const pinEl = document.getElementById('bw-pincode') as HTMLInputElement | null;
+    if (pinEl) pinEl.value = state.business.pincode || '';
+    const pubEl = document.getElementById('bw-public-listed') as HTMLInputElement | null;
+    if (pubEl) pubEl.checked = state.business.publicListed !== false;
+    openModal('business-wizard-modal');
+  }
   function showBusinessWizardStep(step) { document.getElementById('bw-step-1').classList.toggle('hidden', step !== 1); document.getElementById('bw-step-2').classList.toggle('hidden', step !== 2); }
   function setNoBusinessMode() { state.hasBusiness = false; if (ledgerTab === 'out') ledgerTab = 'in'; if (currentView === 'stock') currentView = 'ledger'; saveState(); closeModal('business-wizard-modal'); renderAll(); showToast('Personal mode active. Output & Stock locked.'); }
-  function completeBusinessWizard(e) { e.preventDefault(); state.business.name = document.getElementById('bw-name').value.trim(); state.business.phone = document.getElementById('bw-phone').value.trim(); state.business.address = document.getElementById('bw-address').value.trim(); if (!state.business.inviteCode) state.business.inviteCode = 'DP-' + Math.floor(1000 + Math.random() * 9000); state.hasBusiness = true; saveState(); closeModal('business-wizard-modal'); renderAll(); showToast('Business enabled! Output & Stock unlocked.'); }
+  function completeBusinessWizard(e) {
+    e.preventDefault();
+    state.business.name = (document.getElementById('bw-name') as HTMLInputElement).value.trim();
+    state.business.phone = (document.getElementById('bw-phone') as HTMLInputElement).value.trim();
+    state.business.address = (document.getElementById('bw-address') as HTMLInputElement).value.trim();
+    const cityEl = document.getElementById('bw-city') as HTMLInputElement | null;
+    if (cityEl) state.business.city = cityEl.value.trim();
+    const pinEl = document.getElementById('bw-pincode') as HTMLInputElement | null;
+    if (pinEl) state.business.pincode = pinEl.value.replace(/\D/g, '').slice(0, 6);
+    const pubEl = document.getElementById('bw-public-listed') as HTMLInputElement | null;
+    if (pubEl) state.business.publicListed = pubEl.checked;
+    if (!state.business.inviteCode) state.business.inviteCode = 'DP-' + Math.floor(1000 + Math.random() * 9000);
+    state.hasBusiness = true;
+    saveState();
+    closeModal('business-wizard-modal');
+    renderAll();
+    showToast('Business saved! Output, Stock & Store Finder updated.');
+  }
   function openTaxSetupModal() { closeDrawer(); const t = state.tax; document.getElementById('tax-enabled').checked = !!t.enabled; document.getElementById('tax-label').value = t.label || 'GST'; document.getElementById('tax-rate').value = t.rate ?? 18; document.getElementById('tax-mode').value = t.mode || 'exclusive'; document.getElementById('tax-number').value = t.number || ''; toggleTaxFields(); openModal('tax-setup-modal'); }
   function toggleTaxFields() { const enabled = document.getElementById('tax-enabled').checked; const wrap = document.getElementById('tax-fields-wrap'); wrap.classList.toggle('opacity-50', !enabled); wrap.classList.toggle('pointer-events-none', !enabled); }
   function saveTaxSetup(e) { e.preventDefault(); state.tax = { enabled: document.getElementById('tax-enabled').checked, label: document.getElementById('tax-label').value.trim() || 'GST', rate: parseFloat(document.getElementById('tax-rate').value) || 0, mode: document.getElementById('tax-mode').value || 'exclusive', number: document.getElementById('tax-number').value.trim().toUpperCase() }; saveState(); closeModal('tax-setup-modal'); renderAll(); showToast(state.tax.enabled ? `${state.tax.label} (${state.tax.rate}%) enabled!` : 'Tax disabled'); }
@@ -1192,7 +1222,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       subEl.className = `text-[11px] ${isIn ? 'text-emerald-100' : 'text-rose-100'} mt-0.5`;
     }
     const partyLabel = document.getElementById('tx-party-label');
-    if (partyLabel) partyLabel.textContent = isIn ? 'Received From (Gmail / User)' : 'Given To (Gmail / User)';
+    if (partyLabel) partyLabel.textContent = isIn ? 'Supplier / Purchased From (Gmail / User)' : 'Buyer / Sold To (Gmail / User)';
     const txHeader = document.getElementById('tx-modal-header');
     if (txHeader) {
       txHeader.className = `px-5 py-4 bg-gradient-to-r ${isIn ? 'from-emerald-600 to-teal-600' : 'from-rose-600 to-pink-600'} text-white flex items-center justify-between shrink-0`;
@@ -1300,7 +1330,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const partyEmail = resolved.email;
     const partyRegistered = Boolean(resolved.isRegistered);
     if (!partyRegistered) upsertContact(party, partyEmail);
-    upsertParty(party && party !== partyEmail ? party : nameFromEmail(partyEmail), partyEmail, type === 'in' ? 'buyers' : 'suppliers');
+    upsertParty(party && party !== partyEmail ? party : nameFromEmail(partyEmail), partyEmail, type === 'in' ? 'suppliers' : 'buyers');
     const selectedModes = txModes.length ? [...txModes] : ['Cash'];
     const splitPayments = selectedModes
       .map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }))
@@ -2399,7 +2429,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               <h2 class="text-xl font-extrabold truncate">${escapeHtml(state.hasBusiness ? b.name : 'Personal Khata')}</h2>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white shrink-0">${state.hasBusiness ? 'Active' : 'Personal Mode'}</span>
             </div>
-            <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? (b.address || '—') : 'Set up a business to unlock Output & Stock')}</p>
+            <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? [b.address, b.city, b.pincode].filter(Boolean).join(' • ') || '—' : 'Set up a business to unlock Output & Stock')}</p>
           </div>
           ${state.hasBusiness
             ? `<button type="button" onclick="openBusinessWizard(2)" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold shrink-0 transition cursor-pointer">
@@ -3029,8 +3059,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     title: string; singular: string; totalLabel: string; type: string; badgeActive: string;
     gradient: string; button: string; subtext: string;
   }> = {
-    buyers: { title: 'Buyers', singular: 'Buyer', totalLabel: 'Received', type: 'in', badgeActive: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300', gradient: 'from-emerald-600 to-teal-600', button: 'bg-emerald-600 hover:bg-emerald-700', subtext: 'text-emerald-100' },
-    suppliers: { title: 'Suppliers', singular: 'Supplier', totalLabel: 'Given', type: 'out', badgeActive: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300', gradient: 'from-rose-600 to-pink-600', button: 'bg-rose-600 hover:bg-rose-700', subtext: 'text-rose-100' },
+    buyers: { title: 'Buyers', singular: 'Buyer', totalLabel: 'Sold', type: 'out', badgeActive: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300', gradient: 'from-emerald-600 to-teal-600', button: 'bg-emerald-600 hover:bg-emerald-700', subtext: 'text-emerald-100' },
+    suppliers: { title: 'Suppliers', singular: 'Supplier', totalLabel: 'Purchased', type: 'in', badgeActive: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300', gradient: 'from-rose-600 to-pink-600', button: 'bg-rose-600 hover:bg-rose-700', subtext: 'text-rose-100' },
   };
   const normalizePartyText = (v: any) => String(v || '').trim().toLowerCase();
   const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
@@ -3070,10 +3100,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const key = resolvePartyKey(t);
       if (!entries.has(key)) entries.set(key, { key, manualName: '', manualNotes: '', manual: false });
     });
+    const getTxDueBase = (t: any) => t?.creditAmount !== undefined ? Math.max(0, Number(t.creditAmount) || 0) : Number(t?.amount || 0);
     const dueType = kind === 'buyers' ? 'out' : 'in';
     txs.forEach((t: any) => {
       if (t?.isDueSettlement || t?.type !== dueType) return;
-      if (Number(t.amount || 0) - Number(t.settledAmount || 0) <= 0.004) return;
+      if (getTxDueBase(t) - Number(t.settledAmount || 0) <= 0.004) return;
       const key = resolvePartyKey(t);
       if (!entries.has(key)) entries.set(key, { key, manualName: '', manualNotes: '', manual: false });
     });
@@ -3124,7 +3155,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     });
     const round2 = (n: number) => Math.round(n * 100) / 100;
     return indexed.map(({ tx }) => {
-      const amount = Number(tx.amount || 0);
+      const amount = tx?.creditAmount !== undefined ? Math.max(0, Number(tx.creditAmount) || 0) : Number(tx.amount || 0);
       const settled = Number(tx.settledAmount || 0);
       return { tx, date: String(tx.date || ''), amount, settled, remaining: round2(Math.max(0, amount - settled)) };
     }).filter(e => e.remaining > 0.004);
@@ -3344,7 +3375,17 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
   function renderPartyLedgerHtml(kind: PartyKind, party: ReturnType<typeof getPartiesByKind>[number]): string {
     const meta = PARTY_META[kind];
-    const indexed = party.txs.map((tx: any, idx: number) => ({ tx, idx }));
+    const wantedType = meta.type;
+    const expectedSettlementKind = kind === 'buyers' ? 'collect' : 'pay';
+    // Buyer ledger shows Output (Sale) entries (+ collected settlements);
+    // Supplier ledger shows Input (Purchase) entries (+ paid settlements).
+    const filteredTxs = party.txs.filter((tx: any) => {
+      if (tx?.isDueSettlement) {
+        return tx.settlementKind ? tx.settlementKind === expectedSettlementKind : tx.type !== wantedType;
+      }
+      return tx?.type === wantedType;
+    });
+    const indexed = filteredTxs.map((tx: any, idx: number) => ({ tx, idx }));
     indexed.sort((a: any, b: any) => {
       const da = String(a.tx.date || '');
       const db = String(b.tx.date || '');
@@ -3354,7 +3395,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     let running = 0;
     const withBal = indexed.map(({ tx }: any) => {
       const amt = Number(tx.amount || 0);
-      running += tx.type === 'in' ? amt : -amt;
+      running += tx.type === wantedType ? amt : -amt;
       return { tx, runningBalance: running };
     }).reverse();
     const avatarCls = kind === 'buyers'
@@ -3365,9 +3406,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       ? withBal.map(({ tx: t, runningBalance }: any) => {
           const isIn = t.type === 'in';
           const part = formatTxParticulars(t);
-          const isDueEntry = !t.isDueSettlement && t.type === dueType && Number(t.amount) > 0;
+          const dueBase = t?.creditAmount !== undefined ? Math.max(0, Number(t.creditAmount) || 0) : Number(t.amount || 0);
+          const isDueEntry = !t.isDueSettlement && t.type === dueType && dueBase > 0;
           const settled = Number(t.settledAmount || 0);
-          const pending = Math.max(0, Number(t.amount || 0) - settled);
+          const pending = Math.max(0, dueBase - settled);
           const dueBadge = t.isDueSettlement
             ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${kind === 'buyers' ? 'COLLECTED' : 'PAID'}</span>`
             : isDueEntry
@@ -3474,11 +3516,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               <p class="text-sm font-extrabold mt-0.5">${party.entries} <span class="text-[10px] font-semibold text-slate-400">(${party.inCount} in / ${party.outCount} out)</span></p>
             </div>
             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Received</p>
+              <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Purchased (In)</p>
               <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalIn)}</p>
             </div>
             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Given</p>
+              <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Sold (Out)</p>
               <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalOut)}</p>
             </div>
             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">

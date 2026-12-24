@@ -258,3 +258,55 @@ create policy "Allow access to stock movements"
 create index if not exists idx_stock_movements_product
   on public.stock_movements (product_id, date desc, created_at desc);
 
+-- =====================================================================
+-- Public Store & Product Listings (multi-store lookup by pincode)
+-- =====================================================================
+
+create table if not exists public.store_listings (
+  id text primary key,
+  owner_id uuid references auth.users(id) on delete cascade,
+  store_name text not null,
+  store_phone text not null default '',
+  store_address text not null default '',
+  store_city text not null default '',
+  store_pincode text not null default '',
+  public_listed boolean not null default true,
+  product_name text not null,
+  sku text not null default '',
+  barcode text not null default '',
+  category text not null default 'General',
+  source_type text not null default 'local' check (source_type in ('company', 'local')),
+  manufacturer text not null default '',
+  packaging_type text not null default 'loose' check (packaging_type in ('loose', 'packaged')),
+  base_unit text not null default 'pcs',
+  pack_size numeric not null default 1 check (pack_size > 0),
+  pack_unit text,
+  selling_rate numeric not null default 0 check (selling_rate >= 0),
+  mrp numeric not null default 0,
+  qty numeric not null default 0,
+  reorder_level numeric not null default 5,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.store_listings enable row level security;
+
+drop policy if exists "Allow public read of listed store products" on public.store_listings;
+create policy "Allow public read of listed store products"
+  on public.store_listings
+  for select
+  using (public_listed = true);
+
+drop policy if exists "Owners manage own store listings" on public.store_listings;
+create policy "Owners manage own store listings"
+  on public.store_listings
+  for all
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
+
+create index if not exists idx_store_listings_pincode
+  on public.store_listings (store_pincode, public_listed);
+
+create index if not exists idx_store_listings_product_name
+  on public.store_listings (lower(product_name));
+

@@ -25,6 +25,8 @@ function resolveWorkspace(pathname: string) {
   if (pathname.startsWith('/dashboard') || pathname.startsWith('/app')) return 'dashboard';
   if (
     pathname === '/' ||
+    pathname.startsWith('/products') ||
+    pathname.startsWith('/stores') ||
     pathname.startsWith('/about') ||
     pathname.startsWith('/terms') ||
     pathname.startsWith('/privacy') ||
