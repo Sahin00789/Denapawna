@@ -6,7 +6,8 @@ import BusinessProfilePage from './business-profile.page';
 import UserProfilePage from './user-profile.page';
 import ObserversPage from './observers.page';
 import MonitoredKhatasPage from './monitored-khatas.page';
-import PartiesPage from './parties.page';
+import BuyersPage from './buyers.page';
+import SuppliersPage from './suppliers.page';
 
 export default function DashboardShellPage() {
   return (
@@ -57,7 +58,8 @@ export default function DashboardShellPage() {
           <UserProfilePage />
           <ObserversPage />
           <MonitoredKhatasPage />
-          <PartiesPage />
+          <BuyersPage />
+          <SuppliersPage />
         </main>
 
         {/* FLOATING ADD BUTTON (LEDGER ONLY) */}

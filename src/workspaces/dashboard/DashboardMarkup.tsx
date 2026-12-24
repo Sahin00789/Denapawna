@@ -13,7 +13,6 @@ import AdjustStockModal from './modals/adjust-stock.modal';
 import BusinessWizardModal from './modals/business-wizard.modal';
 import TaxSetupModal from './modals/tax-setup.modal';
 import ObserverModal from './modals/observer.modal';
-import PartyModal from './modals/party.modal';
 import DueSettlementModal from './modals/due-settlement.modal';
 import ApprovalsModal from './modals/approvals.modal';
 import ToastModal from './modals/toast.modal';
@@ -35,7 +34,6 @@ export default function DashboardMarkup() {
       <BusinessWizardModal />
       <TaxSetupModal />
       <ObserverModal />
-      <PartyModal />
       <DueSettlementModal />
       <ApprovalsModal />
       <ToastModal />

@@ -2,6 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { Session, User } from '@supabase/supabase-js';
 import toast from 'react-hot-toast';
 import { isSupabaseConfigured, supabase, upsertUserProfile } from '../lib/supabase';
+import {
+  revokeDeviceSessionFromSession,
+  startDeviceSessionKeepAlive,
+  syncDeviceSessionFromSession,
+  verifyDeviceSessionForDevice,
+} from '../lib/deviceSession';
 
 interface AuthContextValue {
   session: Session | null;
@@ -51,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     let active = true;
+    let stopKeepAlive: (() => void) | null = null;
 
     const syncProfile = (nextSession: Session | null) => {
       const u = nextSession?.user;
@@ -62,32 +69,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }).catch(() => {});
     };
 
-    supabase.auth
-      .getSession()
-      .then(({ data, error }) => {
+    (async () => {
+      try {
+        const { data, error } = await supabase.auth.getSession();
         if (!active) return;
         if (error) console.warn('Auth getSession error:', error.message);
-        const current = data?.session ?? null;
+        let current = data?.session ?? null;
+        if (current) {
+          const boundToDevice = await verifyDeviceSessionForDevice(current);
+          if (!active) return;
+          if (!boundToDevice) {
+            // Session was revoked on this device or belongs to another device.
+            await revokeDeviceSessionFromSession(current).catch(() => {});
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+            current = null;
+            toast.error('Session was not bound to this device. Please sign in again.');
+          } else {
+            void syncDeviceSessionFromSession(current);
+          }
+        }
         setSession(current);
         syncProfile(current);
         setLoading(false);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!active) return;
         console.warn('Auth init failed:', err);
         setLoading(false);
-      });
+      }
+    })();
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
+      if (nextSession && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+        void syncDeviceSessionFromSession(nextSession);
+      }
       setSession(nextSession);
       syncProfile(nextSession);
       setLoading(false);
     });
 
+    stopKeepAlive = startDeviceSessionKeepAlive(supabase);
+
     return () => {
       active = false;
       listener?.subscription?.unsubscribe();
+      stopKeepAlive?.();
     };
   }, [isConfigured]);
 
@@ -114,6 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     if (isConfigured && supabase) {
       try {
+        await revokeDeviceSessionFromSession(session);
         await supabase.auth.signOut();
       } catch (err) {
         console.warn('Supabase signOut failed:', err);
@@ -122,7 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
     window.history.replaceState({}, document.title, '/auth');
     window.dispatchEvent(new PopStateEvent('popstate'));
-  }, [isConfigured]);
+  }, [isConfigured, session]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

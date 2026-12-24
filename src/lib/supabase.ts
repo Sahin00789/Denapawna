@@ -1,5 +1,6 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type { ApprovalItem, ApprovalStatus, WsConnectionStatus } from '../types/khata';
+import { createDeviceBoundStorage, getDeviceId } from './deviceSession';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY) as string | undefined;
@@ -7,9 +8,18 @@ const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.e
 export const isSupabaseConfigured = (): boolean =>
   Boolean(supabaseUrl && supabaseAnonKey && !String(supabaseUrl).includes('your-project'));
 
+const deviceId = getDeviceId();
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured()
   ? createClient(supabaseUrl as string, supabaseAnonKey as string, {
       realtime: { params: { eventsPerSecond: 10 } },
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        storageKey: `denapawna-auth-${deviceId}`,
+        storage: createDeviceBoundStorage(deviceId),
+      },
     })
   : null;
 

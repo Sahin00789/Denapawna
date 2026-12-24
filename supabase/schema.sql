@@ -122,3 +122,36 @@ create policy "Allow access to approvals"
   with check (true);
 
 alter publication supabase_realtime add table public.approvals;
+
+-- Device-bound refresh sessions: one bound session per user per device.
+-- src/lib/deviceSession.ts issues a permanent deviceId per browser, stores the
+-- Supabase session in a device-namespaced, device-signed envelope, and keeps the
+-- refresh token alive on that device. This table lets the server verify and revoke
+-- the binding (a session copied to another device will not pass verification).
+create table if not exists public.device_sessions (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  device_id text not null,
+  session_id uuid,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  revoked_at timestamptz,
+  primary key (user_id, device_id)
+);
+
+alter table public.device_sessions enable row level security;
+
+drop policy if exists "Users manage own device sessions" on public.device_sessions;
+create policy "Users manage own device sessions"
+  on public.device_sessions
+  for all
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- Supabase Dashboard -> Authentication -> Sessions (for "never expire on that device"):
+--   * Leave "Time-box user sessions" OFF and "Inactivity timeout" OFF
+--   * Leave "Single session per user" OFF (so each device keeps its own session)
+-- With refresh token rotation enabled (default), refresh tokens never expire and
+-- the client's autoRefreshToken + keep-alive renews the session indefinitely on
+-- the bound device until sign-out or a password/security change.
+

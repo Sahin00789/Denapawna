@@ -809,39 +809,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (regEl) regEl.value = 'false';
     renderEmailLookupStatus(document.getElementById('tx-party-status'), 'hidden');
   }
-  function onPartyEmailInput() {
-    stripPastedGmailSuffix(document.getElementById('party-email') as HTMLInputElement | null);
-    const nameEl = document.getElementById('party-name') as HTMLInputElement | null;
-    const regEl = document.getElementById('party-registered') as HTMLInputElement | null;
-    if (nameEl) nameEl.value = '';
-    if (regEl) regEl.value = 'false';
-    renderEmailLookupStatus(document.getElementById('party-status'), 'hidden');
-  }
-  function onPartyEmailBlur() {
-    const emailEl = document.getElementById('party-email') as HTMLInputElement | null;
-    if (!String(emailEl?.value || '').trim()) {
-      onPartyEmailInput();
-      return;
-    }
-    void resolveUserEmailField({
-      emailInputId: 'party-email',
-      nameInputId: 'party-name',
-      registeredInputId: 'party-registered',
-      statusId: 'party-status',
-      excludeSelf: true,
-    });
-  }
-  function clearSelectedParty() {
-    const emailEl = document.getElementById('party-email') as HTMLInputElement | null;
-    const nameEl = document.getElementById('party-name') as HTMLInputElement | null;
-    const regEl = document.getElementById('party-registered') as HTMLInputElement | null;
-    const notesEl = document.getElementById('party-notes') as HTMLInputElement | null;
-    if (emailEl) emailEl.value = '';
-    if (nameEl) nameEl.value = '';
-    if (regEl) regEl.value = 'false';
-    if (notesEl) notesEl.value = '';
-    renderEmailLookupStatus(document.getElementById('party-status'), 'hidden');
-  }
 
   function formatTxModes(t: any): string {
     if (Array.isArray(t?.payments) && t.payments.length > 1) {
@@ -1822,69 +1789,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }).sort((a, b) => b.totalKind - a.totalKind || b.kindEntries - a.kindEntries || a.name.localeCompare(b.name));
   }
 
-  function openAddPartyModal(kind: PartyKind) {
-    const meta = PARTY_META[kind];
-    clearSelectedParty();
-    const kindEl = document.getElementById('party-kind') as HTMLInputElement | null;
-    if (kindEl) kindEl.value = kind;
-    const titleEl = document.getElementById('party-modal-title');
-    if (titleEl) titleEl.textContent = `Add ${meta.singular}`;
-    const subtitleEl = document.getElementById('party-modal-subtitle');
-    if (subtitleEl) { subtitleEl.textContent = `Save a ${meta.singular.toLowerCase()} to your directory`; subtitleEl.className = `text-[11px] ${meta.subtext} mt-0.5`; }
-    const labelEl = document.getElementById('party-email-label');
-    if (labelEl) labelEl.textContent = `${meta.singular} Gmail`;
-    const headerEl = document.getElementById('party-modal-header');
-    if (headerEl) headerEl.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between`;
-    const submitEl = document.getElementById('party-submit-btn');
-    if (submitEl) { submitEl.textContent = `Add ${meta.singular}`; submitEl.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm transition cursor-pointer`; }
-    refreshRegisteredProfiles();
-    openModal('party-modal');
-    setTimeout(() => (document.getElementById('party-email') as HTMLInputElement | null)?.focus(), 50);
-  }
-  function openAddBuyerModal() { openAddPartyModal('buyers'); }
-  function openAddSupplierModal() { openAddPartyModal('suppliers'); }
-  async function submitParty(e: Event) {
-    e.preventDefault();
-    const kindEl = document.getElementById('party-kind') as HTMLInputElement | null;
-    const kind: PartyKind = kindEl?.value === 'suppliers' ? 'suppliers' : 'buyers';
-    const meta = PARTY_META[kind];
-    const resolved = await resolveUserEmailField({
-      emailInputId: 'party-email',
-      nameInputId: 'party-name',
-      registeredInputId: 'party-registered',
-      statusId: 'party-status',
-      excludeSelf: true,
-    });
-    if (!resolved.ok || !resolved.name || !resolved.email) {
-      if (resolved.error) showToast(resolved.error, 'error');
-      (document.getElementById('party-email') as HTMLInputElement | null)?.focus();
-      return;
-    }
-    const email = resolved.email;
-    const displayName = resolved.isRegistered ? resolved.name : nameFromEmail(email);
-    if (!Array.isArray(state.parties)) state.parties = [];
-    if (state.parties.some(p => p?.kind === kind && String(p?.email || '').trim().toLowerCase() === email)) {
-      showToast(`This user is already a ${meta.singular.toLowerCase()}`);
-      return;
-    }
-    upsertContact(displayName, email);
-    upsertParty(displayName, email, kind);
-    const party = state.parties.find(p => p?.kind === kind && String(p?.email || '').trim().toLowerCase() === email);
-    if (party) party.notes = (document.getElementById('party-notes') as HTMLInputElement | null)?.value.trim() || '';
-    saveState();
-    closeModal('party-modal');
-    renderAll();
-    showToast(`${meta.singular} added!`);
-  }
-  function removeParty(kind: PartyKind, key: string) {
-    if (!Array.isArray(state.parties)) return;
-    const target = normalizePartyText(key);
-    state.parties = state.parties.filter(p => !(p?.kind === kind && (normalizePartyText(p?.email) || normalizePartyText(p?.name)) === target));
-    saveState();
-    renderParties(kind);
-    showToast(`${PARTY_META[kind].singular} removed`);
-  }
-
   // DUE SETTLEMENT (OLDEST DATE FIRST, ONE ENTRY AT A TIME)
   function getPendingDues(kind: PartyKind, key: string) {
     const dueType = kind === 'buyers' ? 'out' : 'in';
@@ -2099,7 +2003,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
             Back to ${meta.title}
           </button>
-          ${party.manual && !party.txs.length ? `<button type="button" onclick="removeParty('${kind}', ${jsArg(party.key)})" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 text-xs font-bold transition cursor-pointer">Remove ${meta.singular}</button>` : ''}
         </div>
 
         <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
@@ -2234,7 +2137,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openAddBuyerModal, openAddSupplierModal, submitParty, removeParty, onPartyEmailInput, onPartyEmailBlur, clearSelectedParty, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
