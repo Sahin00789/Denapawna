@@ -1,6 +1,19 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Variable-font weight calibration: distinct, refined weights without faux bold */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --font-weight-extrabold: 780;
+}
+
 :root {
   color-scheme: light;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -10,6 +23,25 @@
 html, body { background-color: #f1f5f9; color: #0f172a; scroll-behavior: smooth; }
 * { -webkit-tap-highlight-color: transparent; }
 body { margin: 0; }
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-weight: 400;
+    font-synthesis: none;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "cv11", "ss01";
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .dark body { color-scheme: dark; }
+}
 
 /* ---------------- KEYFRAMES ---------------- */
 @keyframes fadeIn {
@@ -214,7 +246,7 @@ button:active:not(:disabled),
 }
 
 /* ---------------- DROPDOWN & FAB ---------------- */
-#tx-party-results:not(.hidden) {
+#user-picker-modal:not(.hidden) > div {
   animation: dropdownPop 0.18s var(--ease-out-expo) both;
   transform-origin: top center;
 }

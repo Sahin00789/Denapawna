@@ -671,9 +671,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     return map;
   }
-  function refreshRegisteredProfiles() {
-    if (!isSupabaseConfigured() || isProfilesTableMissing()) return;
-    fetchRegisteredUsers().then(list => {
+  function refreshRegisteredProfiles(): Promise<void> {
+    if (!isSupabaseConfigured() || isProfilesTableMissing()) return Promise.resolve();
+    return fetchRegisteredUsers().then(list => {
       registeredProfiles = (Array.isArray(list) ? list : [])
         .map(u => ({ id: u.id, name: String(u.name || nameFromEmail(u.email)), email: String(u.email || '').trim().toLowerCase() }))
         .filter(u => u.email);
@@ -810,6 +810,119 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderEmailLookupStatus(document.getElementById('tx-party-status'), 'hidden');
   }
 
+  // USER SELECTION MODAL: REGISTERED + NON-REGISTERED USERS
+  let userPickerMode: 'tx' | 'observer' = 'tx';
+  function getNonRegisteredUserMap(excludeEmails: Set<string>): Map<string, { name: string; email: string }> {
+    const map = new Map<string, { name: string; email: string }>();
+    const add = (name?: string, email?: string) => {
+      const e = String(email || '').trim().toLowerCase();
+      const n = String(name || '').trim();
+      if (!e || !n || excludeEmails.has(e) || !isValidEmail(e)) return;
+      if (!map.has(e)) map.set(e, { name: n, email: e });
+    };
+    (Array.isArray(state.contacts) ? state.contacts : []).forEach(c => add(c?.name, c?.email));
+    (Array.isArray(state.parties) ? state.parties : []).forEach(p => add(p?.name, p?.email));
+    (Array.isArray(state.transactions) ? state.transactions : []).forEach(t => add(t?.party, t?.partyEmail));
+    (Array.isArray(state.observers) ? state.observers : []).forEach(o => add(o?.name, o?.contact));
+    return map;
+  }
+  function renderUserPicker() {
+    const q = ((document.getElementById('user-picker-search') as HTMLInputElement | null)?.value || '').toLowerCase().trim();
+    const exclude = new Set<string>();
+    if (userPickerMode === 'tx') {
+      const self = getSelfEmail();
+      if (self) exclude.add(self);
+    }
+    const regMap = new Map(getRegisteredUserMap());
+    exclude.forEach(e => regMap.delete(e));
+    const registered = Array.from(regMap.values())
+      .filter(u => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const nonRegistered = Array.from(getNonRegisteredUserMap(new Set([...regMap.keys(), ...exclude])).values())
+      .filter(u => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    const rowHtml = (u: { name: string; email: string }, isReg: boolean) => `
+      <button type="button" onclick="selectUserFromPicker(${jsArg(u.name)}, ${jsArg(u.email)}, ${isReg ? 'true' : 'false'})" class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2.5 transition cursor-pointer">
+        <span class="w-8 h-8 rounded-full ${isReg ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'} text-xs font-extrabold flex items-center justify-center shrink-0">${escapeHtml((u.name || u.email).trim().charAt(0).toUpperCase())}</span>
+        <span class="min-w-0 flex-1">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span class="block text-sm font-bold text-slate-800 dark:text-slate-100 truncate leading-tight">${escapeHtml(u.name)}</span>
+            <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isReg ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'}">${isReg ? 'Registered' : 'Not Registered'}</span>
+          </span>
+          <span class="block text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">${escapeHtml(u.email)}</span>
+        </span>
+      </button>`;
+    const regEl = document.getElementById('user-picker-registered');
+    if (regEl) regEl.innerHTML = registered.length
+      ? registered.map(u => rowHtml(u, true)).join('')
+      : `<p class="px-3 py-2 text-[11px] text-slate-400">${q ? 'No matching registered users.' : 'No registered users yet.'}</p>`;
+    const unregEl = document.getElementById('user-picker-unregistered');
+    if (unregEl) unregEl.innerHTML = nonRegistered.length
+      ? nonRegistered.map(u => rowHtml(u, false)).join('')
+      : `<p class="px-3 py-2 text-[11px] text-slate-400">${q ? 'No matching non-registered users.' : 'No non-registered users yet. Add one below.'}</p>`;
+    const regCount = document.getElementById('user-picker-registered-count');
+    if (regCount) regCount.textContent = String(registered.length);
+    const unregCount = document.getElementById('user-picker-unregistered-count');
+    if (unregCount) unregCount.textContent = String(nonRegistered.length);
+  }
+  function openUserPicker(mode: 'tx' | 'observer') {
+    userPickerMode = mode;
+    const searchEl = document.getElementById('user-picker-search') as HTMLInputElement | null;
+    if (searchEl) searchEl.value = '';
+    const nameEl = document.getElementById('user-picker-new-name') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = '';
+    const emailEl = document.getElementById('user-picker-new-email') as HTMLInputElement | null;
+    if (emailEl) emailEl.value = '';
+    const titleEl = document.getElementById('user-picker-title');
+    if (titleEl) titleEl.textContent = mode === 'tx' ? 'Select User' : 'Select Observer';
+    renderUserPicker();
+    openModal('user-picker-modal');
+    setTimeout(() => searchEl?.focus(), 50);
+    void refreshRegisteredProfiles().then(() => {
+      if (!document.getElementById('user-picker-modal')?.classList.contains('hidden')) renderUserPicker();
+    });
+  }
+  function selectUserFromPicker(name: string, email: string, isRegistered: boolean) {
+    const isTx = userPickerMode === 'tx';
+    const localPart = String(email || '').replace(/@gmail\.com$/i, '');
+    const emailEl = document.getElementById(isTx ? 'tx-party-email' : 'obs-contact') as HTMLInputElement | null;
+    const nameEl = document.getElementById(isTx ? 'tx-party' : 'obs-name') as HTMLInputElement | null;
+    const regEl = document.getElementById(isTx ? 'tx-party-registered' : 'obs-registered') as HTMLInputElement | null;
+    if (emailEl) emailEl.value = localPart;
+    if (nameEl) nameEl.value = name;
+    if (regEl) regEl.value = isRegistered ? 'true' : 'false';
+    renderEmailLookupStatus(
+      document.getElementById(isTx ? 'tx-party-status' : 'obs-user-status'),
+      isRegistered ? 'registered' : 'unregistered',
+      isRegistered ? name : email,
+    );
+    closeModal('user-picker-modal');
+  }
+  function addNonRegisteredUserFromPicker(e) {
+    e.preventDefault();
+    const emailEl = document.getElementById('user-picker-new-email') as HTMLInputElement | null;
+    const nameEl = document.getElementById('user-picker-new-name') as HTMLInputElement | null;
+    const parsed = parseGmailLocalPart(emailEl?.value || '');
+    if (!parsed.ok) {
+      showToast(parsed.error || 'Enter a valid Gmail username', 'error');
+      emailEl?.focus();
+      return;
+    }
+    const regMap = getRegisteredUserMap();
+    if (regMap.has(parsed.email)) {
+      const hit = regMap.get(parsed.email)!;
+      showToast('This Gmail is already registered — selected from Registered Users');
+      selectUserFromPicker(hit.name, parsed.email, true);
+      return;
+    }
+    const name = String(nameEl?.value || '').trim() || nameFromEmail(parsed.email);
+    upsertContact(name, parsed.email);
+    saveState();
+    selectUserFromPicker(name, parsed.email, false);
+    showToast('Non-registered user added');
+  }
+
   function formatTxModes(t: any): string {
     if (Array.isArray(t?.payments) && t.payments.length > 1) {
       const withAmt = t.payments.filter((p: any) => Number(p.amount) > 0);
@@ -869,7 +982,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const modalType = ledgerTab === 'out' ? 'out' : 'in';
     (document.getElementById('tx-type') as HTMLInputElement).value = modalType;
     document.getElementById('tx-modal-title').textContent = modalType === 'in' ? 'Add Input Entry' : 'Add Output Entry';
-    document.getElementById('tx-party-label').textContent = modalType === 'in' ? 'Received From (Gmail)' : 'Given To (Gmail)';
+    document.getElementById('tx-party-label').textContent = modalType === 'in' ? 'Received From (Gmail / User)' : 'Given To (Gmail / User)';
     const txHeader = document.getElementById('tx-modal-header');
     if (txHeader) {
       txHeader.className = `px-5 py-4 bg-gradient-to-r ${modalType === 'in' ? 'from-emerald-600 to-teal-600' : 'from-rose-600 to-pink-600'} text-white flex items-center justify-between shrink-0`;
@@ -2137,7 +2250,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, renderUserPicker, openUserPicker, selectUserFromPicker, addNonRegisteredUserFromPicker, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

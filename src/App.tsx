@@ -10,6 +10,15 @@ const BillWorkspace = lazy(() => import('./workspaces/public/BillWorkspace'));
 const AuthWorkspace = lazy(() => import('./workspaces/auth/AuthWorkspace'));
 const DashboardWorkspace = lazy(() => import('./workspaces/dashboard/DashboardWorkspace'));
 
+function isPwaStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: window-controls-overlay)').matches ||
+    (window.navigator as any).standalone === true
+  );
+}
+
 function resolveWorkspace(pathname: string) {
   if (pathname === '/bill' || pathname.startsWith('/bill/')) return 'bill';
   if (pathname.startsWith('/auth')) return 'auth';
@@ -70,6 +79,12 @@ function AppRoutes() {
       return;
     }
 
+    // Installed PWA always opens on auth/dashboard, never the public home page
+    if (isPwaStandalone() && workspace === 'public') {
+      navigate(user ? '/dashboard' : '/auth', true);
+      return;
+    }
+
     // Authenticated user on /auth -> go straight to /dashboard
     if (workspace === 'auth' && user) {
       navigate('/dashboard', true);
@@ -96,6 +111,9 @@ function AppRoutes() {
   });
 
   // Avoid flashing login or home page while resolving session or OAuth redirect
+  if (isPwaStandalone() && workspace === 'public' && !oauthCallback) {
+    return <AppLoader label="Opening Denapawna..." />;
+  }
   if (loading && (workspace === 'dashboard' || workspace === 'auth' || oauthCallback)) {
     return <AppLoader label={oauthCallback ? 'Signing you in...' : 'Checking session...'} />;
   }

@@ -12,7 +12,7 @@ export default defineConfig({
       injectRegister: null,
       includeAssets: ["logo-banner.webp", "logo-banner.png", "logo.webp", "logo.png", "favicon.svg", "icons/apple-touch-icon.png"],
       manifest: {
-        id: "/",
+        id: "/auth",
         name: "Denapawna - Digital Khata",
         short_name: "Denapawna",
         description: "Simple Digital Khata & Inventory",
@@ -21,7 +21,7 @@ export default defineConfig({
         display: "standalone",
         orientation: "portrait-primary",
         categories: ["finance", "business", "productivity"],
-        start_url: "/",
+        start_url: "/auth",
         scope: "/",
         icons: [
           { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
@@ -33,7 +33,7 @@ export default defineConfig({
       workbox: {
         cleanupOutdatedCaches: true,
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/auth/, /[?&#]code=/, /[?&#]access_token=/],
+        navigateFallbackDenylist: [/[?&#]code=/, /[?&#]access_token=/],
         globPatterns: ["**/*.{js,css,html,ico,png,svg,webp,woff2}"],
         runtimeCaching: [
           {
