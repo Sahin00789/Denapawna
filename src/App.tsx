@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AuthProvider, clearOAuthParamsInUrl, hasOAuthCallbackParams, useAuth } from './context/AuthContext';
 import { fetchKhataStateFromCloud, isSupabaseConfigured } from './lib/supabase';
 import { useKhataStore } from './store/useKhataStore';
+import PwaManager from './components/PwaManager';
 
 const PublicWorkspace = lazy(() => import('./workspaces/public/PublicWorkspace'));
 const BillWorkspace = lazy(() => import('./workspaces/public/BillWorkspace'));
@@ -122,6 +123,7 @@ export default function App() {
   return (
     <AuthProvider>
       <AppRoutes />
+      <PwaManager />
     </AuthProvider>
   );
 }

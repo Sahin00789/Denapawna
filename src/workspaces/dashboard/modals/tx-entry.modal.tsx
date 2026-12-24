@@ -17,6 +17,7 @@ export default function TxEntryModal() {
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 mb-1">Amount (₹)</label>
                   <input id="tx-amount" type="number" step="0.01" min="0.01" required placeholder="0.00" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                  <p id="tx-amount-hint" className="hidden text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1"></p>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 mb-1">Date</label>
@@ -62,6 +63,7 @@ export default function TxEntryModal() {
                 </div>
                 <div id="tx-modes-wrap" className="flex flex-wrap gap-1.5"></div>
                 <div id="tx-payment-splits" className="hidden space-y-1.5 pt-1"></div>
+                <p id="tx-split-status" className="hidden"></p>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-1">Notes</label>

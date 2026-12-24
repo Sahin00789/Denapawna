@@ -49,6 +49,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       business: { name: '', phone: '', address: '', inviteCode: '' },
       categories: [],
       contacts: [],
+      parties: [],
       observers: [],
       monitoredKhatas: [],
       activeDevices: [],
@@ -65,13 +66,27 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     s.tax = { ...base.tax, ...(s.tax || {}) };
     if (!Array.isArray(s.categories)) s.categories = [];
     if (!Array.isArray(s.contacts)) s.contacts = [];
+    if (!Array.isArray(s.parties)) s.parties = [];
     if (!Array.isArray(s.observers)) s.observers = [];
     if (!Array.isArray(s.monitoredKhatas)) s.monitoredKhatas = [];
     if (!Array.isArray(s.activeDevices)) s.activeDevices = [];
     if (!Array.isArray(s.products)) s.products = [];
     if (!Array.isArray(s.transactions)) s.transactions = [];
+    recalculateSettlements(s);
     if (s.user.email && !s.user.name) s.user.name = nameFromEmail(s.user.email);
     return s;
+  }
+
+  function recalculateSettlements(targetState: any = state) {
+    const txs = Array.isArray(targetState?.transactions) ? targetState.transactions : [];
+    txs.forEach((t: any) => { t.settledAmount = 0; });
+    txs.forEach((t: any) => {
+      if (!Array.isArray(t?.allocations)) return;
+      t.allocations.forEach((a: any) => {
+        const hit = txs.find((x: any) => x.id === a?.txId);
+        if (hit) hit.settledAmount = Number(hit.settledAmount || 0) + Math.max(0, Number(a.amount) || 0);
+      });
+    });
   }
 
   function loadState() {
@@ -516,6 +531,48 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }).join('');
   }
 
+  const TX_AMOUNT_BASE = 'w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500';
+  const TX_AMOUNT_EDIT_CLS = `${TX_AMOUNT_BASE} bg-slate-50 dark:bg-slate-800`;
+  const TX_AMOUNT_AUTO_CLS = `${TX_AMOUNT_BASE} bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 cursor-default`;
+  function getTxItemsTotal() {
+    return txItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
+  }
+  function getTxSplitsTotal() {
+    return txModes.reduce((s, m) => s + (Number(txModeAmounts[m]) || 0), 0);
+  }
+  function syncTxAmount() {
+    const amtEl = document.getElementById('tx-amount') as HTMLInputElement | null;
+    const hintEl = document.getElementById('tx-amount-hint');
+    if (!amtEl) return;
+    const fromItems = txItems.length > 0;
+    const splitsTotal = getTxSplitsTotal();
+    const fromSplits = !fromItems && txModes.length > 1 && splitsTotal > 0;
+    if (fromItems || fromSplits) {
+      amtEl.value = (fromItems ? getTxItemsTotal() : splitsTotal).toFixed(2);
+      amtEl.readOnly = true;
+      amtEl.className = TX_AMOUNT_AUTO_CLS;
+      if (hintEl) {
+        hintEl.textContent = fromItems ? 'Auto-calculated from items' : 'Auto-calculated from payment splits';
+        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
+      }
+    } else {
+      amtEl.readOnly = false;
+      amtEl.className = TX_AMOUNT_EDIT_CLS;
+      if (hintEl) { hintEl.textContent = ''; hintEl.className = 'hidden'; }
+    }
+    const splitStatus = document.getElementById('tx-split-status');
+    if (splitStatus) {
+      const itemsTotal = getTxItemsTotal();
+      if (txModes.length > 1 && splitsTotal > 0 && fromItems && Math.abs(splitsTotal - itemsTotal) > 0.009) {
+        splitStatus.textContent = `Splits (${formatINR(splitsTotal)}) must match total (${formatINR(itemsTotal)})`;
+        splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+      } else {
+        splitStatus.textContent = '';
+        splitStatus.className = 'hidden';
+      }
+    }
+  }
+
   function renderTxItems() {
     const container = document.getElementById('tx-items-list');
     if (!container) return;
@@ -541,13 +598,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     it.qty = qty;
     const subEl = document.getElementById(`tx-item-sub-${idx}`);
     if (subEl) subEl.textContent = formatINR(it.price * qty);
-    recalcTxAmountFromItem();
+    syncTxAmount();
   }
   function removeTxItem(idx: number) {
     txItems.splice(idx, 1);
     renderTxItems();
-    if (txItems.length > 0) recalcTxAmountFromItem();
-    else (document.getElementById('tx-amount') as HTMLInputElement).value = '';
+    syncTxAmount();
   }
 
   // USER PICKER (REGISTERED + NON-REGISTERED)
@@ -582,6 +638,21 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const n = String(name || '').trim() || nameFromEmail(e);
     state.contacts = state.contacts.filter(c => String(c?.email || '').trim().toLowerCase() !== e);
     state.contacts.unshift({ name: n, email: e, createdAt: todayISO() });
+  }
+  function upsertParty(name: string, email: string, kind: 'buyers' | 'suppliers') {
+    const e = String(email || '').trim().toLowerCase();
+    if (!isValidEmail(e)) return;
+    if (!Array.isArray(state.parties)) state.parties = [];
+    const exists = state.parties.some(p => p?.kind === kind && String(p?.email || '').trim().toLowerCase() === e);
+    if (exists) return;
+    state.parties.unshift({
+      id: uid(),
+      kind,
+      name: String(name || '').trim() || nameFromEmail(e),
+      email: e,
+      notes: '',
+      createdAt: todayISO(),
+    });
   }
   const getSelfEmail = () => String(state.user?.email || '').trim().toLowerCase();
   const isSelfEmail = (email: string) => {
@@ -738,6 +809,39 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (regEl) regEl.value = 'false';
     renderEmailLookupStatus(document.getElementById('tx-party-status'), 'hidden');
   }
+  function onPartyEmailInput() {
+    stripPastedGmailSuffix(document.getElementById('party-email') as HTMLInputElement | null);
+    const nameEl = document.getElementById('party-name') as HTMLInputElement | null;
+    const regEl = document.getElementById('party-registered') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = '';
+    if (regEl) regEl.value = 'false';
+    renderEmailLookupStatus(document.getElementById('party-status'), 'hidden');
+  }
+  function onPartyEmailBlur() {
+    const emailEl = document.getElementById('party-email') as HTMLInputElement | null;
+    if (!String(emailEl?.value || '').trim()) {
+      onPartyEmailInput();
+      return;
+    }
+    void resolveUserEmailField({
+      emailInputId: 'party-email',
+      nameInputId: 'party-name',
+      registeredInputId: 'party-registered',
+      statusId: 'party-status',
+      excludeSelf: true,
+    });
+  }
+  function clearSelectedParty() {
+    const emailEl = document.getElementById('party-email') as HTMLInputElement | null;
+    const nameEl = document.getElementById('party-name') as HTMLInputElement | null;
+    const regEl = document.getElementById('party-registered') as HTMLInputElement | null;
+    const notesEl = document.getElementById('party-notes') as HTMLInputElement | null;
+    if (emailEl) emailEl.value = '';
+    if (nameEl) nameEl.value = '';
+    if (regEl) regEl.value = 'false';
+    if (notesEl) notesEl.value = '';
+    renderEmailLookupStatus(document.getElementById('party-status'), 'hidden');
+  }
 
   function formatTxModes(t: any): string {
     if (Array.isArray(t?.payments) && t.payments.length > 1) {
@@ -785,13 +889,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       txModes.push(mode);
     }
     renderTxModes();
+    syncTxAmount();
   }
   function updateTxModeAmount(mode: string, val: string) {
     const amt = parseFloat(val);
     if (amt > 0) txModeAmounts[mode] = amt;
     else delete txModeAmounts[mode];
-    const splitSum = txModes.reduce((s, m) => s + (Number(txModeAmounts[m]) || 0), 0);
-    if (splitSum > 0) (document.getElementById('tx-amount') as HTMLInputElement).value = splitSum.toFixed(2);
+    syncTxAmount();
   }
 
   function openActiveLedgerModal() {
@@ -817,13 +921,20 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txModeAmounts = {};
     renderTxItems();
     renderTxModes();
+    syncTxAmount();
     openModal('tx-modal');
     setTimeout(() => (document.getElementById('tx-amount') as HTMLInputElement | null)?.focus(), 50);
   }
   async function submitTx(e) {
     e.preventDefault();
     const type = (document.getElementById('tx-type') as HTMLInputElement).value;
-    const amount = parseFloat((document.getElementById('tx-amount') as HTMLInputElement).value) || 0;
+    const itemsTotal = getTxItemsTotal();
+    const splitsTotal = getTxSplitsTotal();
+    if (itemsTotal > 0 && splitsTotal > 0 && Math.abs(splitsTotal - itemsTotal) > 0.009) {
+      showToast(`Split amounts must add up to ${formatINR(itemsTotal)}`, 'error');
+      return;
+    }
+    const amount = itemsTotal > 0 ? itemsTotal : (splitsTotal > 0 ? splitsTotal : parseFloat((document.getElementById('tx-amount') as HTMLInputElement).value) || 0);
     const date = (document.getElementById('tx-date') as HTMLInputElement).value || todayISO();
     const resolved = await resolveUserEmailField({
       emailInputId: 'tx-party-email',
@@ -841,11 +952,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const partyEmail = resolved.email;
     const partyRegistered = Boolean(resolved.isRegistered);
     if (!partyRegistered) upsertContact(party, partyEmail);
-    const modes = txModes.length ? [...txModes] : ['Cash'];
+    upsertParty(partyRegistered ? party : nameFromEmail(partyEmail), partyEmail, type === 'in' ? 'buyers' : 'suppliers');
+    const selectedModes = txModes.length ? [...txModes] : ['Cash'];
+    const payments = (selectedModes.length === 1 || splitsTotal <= 0)
+      ? [{ mode: selectedModes[0], amount }]
+      : selectedModes.map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }));
+    const modes = payments.map(p => p.mode);
     const mode = modes.join(', ');
-    const payments = modes.length === 1
-      ? [{ mode: modes[0], amount }]
-      : modes.map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }));
     const notes = (document.getElementById('tx-notes') as HTMLInputElement).value.trim();
     const validItems = txItems.filter(it => it.itemId && Number(it.qty) > 0).map(it => ({ ...it, qty: Number(it.qty) }));
     validItems.forEach(it => {
@@ -895,7 +1008,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     document.getElementById('txd-notes').textContent = t.notes || '—';
     openModal('tx-detail-modal');
   }
-  function deleteCurrentTx() { state.transactions = state.transactions.filter(t => t.id !== currentDetailTxId); saveState(); closeModal('tx-detail-modal'); renderAll(); showToast('Entry deleted'); }
+  function deleteCurrentTx() { state.transactions = state.transactions.filter(t => t.id !== currentDetailTxId); recalculateSettlements(); saveState(); closeModal('tx-detail-modal'); renderAll(); showToast('Entry deleted'); }
   function openBillFromDetail() {
     const t = state.transactions.find(x => x.id === currentDetailTxId); if (!t) return;
     if (ensureBillRecord(t, state)) saveState();
@@ -982,10 +1095,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     recalcTxAmountFromItem();
     closeModal('item-picker-modal');
   }
-  function recalcTxAmountFromItem() {
-    const total = txItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
-    if (txItems.length > 0) (document.getElementById('tx-amount') as HTMLInputElement).value = total.toFixed(2);
-  }
+  function recalcTxAmountFromItem() { syncTxAmount(); }
 
   function setStockCategory(cat: string) { activeStockCategory = cat; renderStock(); }
   function renderStock() {
@@ -1625,32 +1735,79 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     showToast('Monitored khata removed');
   }
 
-  // BUYERS & SUPPLIERS (READ-ONLY USER-WISE LEDGER & STATS)
+  // BUYERS & SUPPLIERS (USER-WISE LEDGER, DUES & STATS)
   type PartyKind = 'buyers' | 'suppliers';
-  const PARTY_META: Record<PartyKind, { title: string; singular: string; totalLabel: string; type: string; badgeActive: string }> = {
-    buyers: { title: 'Buyers', singular: 'Buyer', totalLabel: 'Received', type: 'in', badgeActive: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' },
-    suppliers: { title: 'Suppliers', singular: 'Supplier', totalLabel: 'Given', type: 'out', badgeActive: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' },
+  const PARTY_META: Record<PartyKind, {
+    title: string; singular: string; totalLabel: string; type: string; badgeActive: string;
+    gradient: string; button: string; subtext: string;
+  }> = {
+    buyers: { title: 'Buyers', singular: 'Buyer', totalLabel: 'Received', type: 'in', badgeActive: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300', gradient: 'from-emerald-600 to-teal-600', button: 'bg-emerald-600 hover:bg-emerald-700', subtext: 'text-emerald-100' },
+    suppliers: { title: 'Suppliers', singular: 'Supplier', totalLabel: 'Given', type: 'out', badgeActive: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300', gradient: 'from-rose-600 to-pink-600', button: 'bg-rose-600 hover:bg-rose-700', subtext: 'text-rose-100' },
   };
-  const partyKeyOf = (t: any) => String(t?.partyEmail || t?.party || '').trim().toLowerCase() || 'unknown';
+  const normalizePartyText = (v: any) => String(v || '').trim().toLowerCase();
+  const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+  function resolvePartyKey(t: any): string {
+    const email = normalizePartyText(t?.partyEmail);
+    if (email) return email;
+    const name = normalizePartyText(t?.party);
+    if (!name) return 'unknown';
+    const byName = (Array.isArray(state.parties) ? state.parties : [])
+      .find((p: any) => normalizePartyText(p?.name) === name && normalizePartyText(p?.email));
+    if (byName) return normalizePartyText(byName.email);
+    const contact = (Array.isArray(state.contacts) ? state.contacts : [])
+      .find((c: any) => normalizePartyText(c?.name) === name && normalizePartyText(c?.email));
+    if (contact) return normalizePartyText(contact.email);
+    return name;
+  }
 
   function getPartiesByKind(kind: PartyKind) {
     const wantedType = PARTY_META[kind].type;
     const txs = Array.isArray(state.transactions) ? state.transactions : [];
-    const keys = new Set<string>();
-    txs.forEach((t: any) => { if (t?.type === wantedType) keys.add(partyKeyOf(t)); });
+    const manualParties = (Array.isArray(state.parties) ? state.parties : []).filter((p: any) => p?.kind === kind);
+    const registeredMap = getRegisteredUserMap();
     const sum = (arr: any[]) => arr.reduce((s, t) => s + Number(t.amount || 0), 0);
-    return Array.from(keys).map(key => {
-      const allTx = txs.filter((t: any) => partyKeyOf(t) === key);
+    const entries = new Map<string, { key: string; manualName: string; manualNotes: string; manual: boolean }>();
+    manualParties.forEach((p: any) => {
+      const key = normalizePartyText(p?.email) || normalizePartyText(p?.name);
+      if (!key) return;
+      entries.set(key, {
+        key,
+        manualName: String(p?.name || '').trim(),
+        manualNotes: String(p?.notes || '').trim(),
+        manual: true,
+      });
+    });
+    txs.forEach((t: any) => {
+      if (t?.type !== wantedType) return;
+      const key = resolvePartyKey(t);
+      if (!entries.has(key)) entries.set(key, { key, manualName: '', manualNotes: '', manual: false });
+    });
+    const dueType = kind === 'buyers' ? 'out' : 'in';
+    txs.forEach((t: any) => {
+      if (t?.isDueSettlement || t?.type !== dueType) return;
+      if (Number(t.amount || 0) - Number(t.settledAmount || 0) <= 0.004) return;
+      const key = resolvePartyKey(t);
+      if (!entries.has(key)) entries.set(key, { key, manualName: '', manualNotes: '', manual: false });
+    });
+    return Array.from(entries.values()).map(info => {
+      const allTx = txs.filter((t: any) => resolvePartyKey(t) === info.key);
       const kindTx = allTx.filter((t: any) => t.type === wantedType);
       const inTx = allTx.filter((t: any) => t.type === 'in');
       const outTx = allTx.filter((t: any) => t.type === 'out');
-      const latest = allTx.find((t: any) => t.date) || allTx[0];
+      const dated = allTx.filter((t: any) => t.date).sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)));
+      const latest = dated[0] || allTx[0];
       const totalIn = sum(inTx);
       const totalOut = sum(outTx);
+      const latestName = String(latest?.party || '').trim();
+      const fallbackName = info.key.includes('@') ? nameFromEmail(info.key) : info.key;
+      const displayName = latestName && !latestName.includes('@') ? latestName : fallbackName;
+      const name = info.manualName || registeredMap.get(info.key)?.name || displayName || 'Unknown';
       return {
-        key,
-        name: String(latest?.party || key).trim() || 'Unknown',
-        email: String(allTx.find((t: any) => t.partyEmail)?.partyEmail || '').trim(),
+        key: info.key,
+        name: name || 'Unknown',
+        email: info.key.includes('@') ? info.key : String(allTx.find((t: any) => t.partyEmail)?.partyEmail || '').trim(),
+        notes: info.manualNotes,
+        manual: info.manual,
         entries: allTx.length,
         kindEntries: kindTx.length,
         inCount: inTx.length,
@@ -1659,10 +1816,212 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         totalOut,
         totalKind: sum(kindTx),
         net: totalIn - totalOut,
-        lastDate: String(latest?.date || ''),
+        lastDate: String(dated[0]?.date || ''),
         txs: allTx,
       };
     }).sort((a, b) => b.totalKind - a.totalKind || b.kindEntries - a.kindEntries || a.name.localeCompare(b.name));
+  }
+
+  function openAddPartyModal(kind: PartyKind) {
+    const meta = PARTY_META[kind];
+    clearSelectedParty();
+    const kindEl = document.getElementById('party-kind') as HTMLInputElement | null;
+    if (kindEl) kindEl.value = kind;
+    const titleEl = document.getElementById('party-modal-title');
+    if (titleEl) titleEl.textContent = `Add ${meta.singular}`;
+    const subtitleEl = document.getElementById('party-modal-subtitle');
+    if (subtitleEl) { subtitleEl.textContent = `Save a ${meta.singular.toLowerCase()} to your directory`; subtitleEl.className = `text-[11px] ${meta.subtext} mt-0.5`; }
+    const labelEl = document.getElementById('party-email-label');
+    if (labelEl) labelEl.textContent = `${meta.singular} Gmail`;
+    const headerEl = document.getElementById('party-modal-header');
+    if (headerEl) headerEl.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between`;
+    const submitEl = document.getElementById('party-submit-btn');
+    if (submitEl) { submitEl.textContent = `Add ${meta.singular}`; submitEl.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm transition cursor-pointer`; }
+    refreshRegisteredProfiles();
+    openModal('party-modal');
+    setTimeout(() => (document.getElementById('party-email') as HTMLInputElement | null)?.focus(), 50);
+  }
+  function openAddBuyerModal() { openAddPartyModal('buyers'); }
+  function openAddSupplierModal() { openAddPartyModal('suppliers'); }
+  async function submitParty(e: Event) {
+    e.preventDefault();
+    const kindEl = document.getElementById('party-kind') as HTMLInputElement | null;
+    const kind: PartyKind = kindEl?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const meta = PARTY_META[kind];
+    const resolved = await resolveUserEmailField({
+      emailInputId: 'party-email',
+      nameInputId: 'party-name',
+      registeredInputId: 'party-registered',
+      statusId: 'party-status',
+      excludeSelf: true,
+    });
+    if (!resolved.ok || !resolved.name || !resolved.email) {
+      if (resolved.error) showToast(resolved.error, 'error');
+      (document.getElementById('party-email') as HTMLInputElement | null)?.focus();
+      return;
+    }
+    const email = resolved.email;
+    const displayName = resolved.isRegistered ? resolved.name : nameFromEmail(email);
+    if (!Array.isArray(state.parties)) state.parties = [];
+    if (state.parties.some(p => p?.kind === kind && String(p?.email || '').trim().toLowerCase() === email)) {
+      showToast(`This user is already a ${meta.singular.toLowerCase()}`);
+      return;
+    }
+    upsertContact(displayName, email);
+    upsertParty(displayName, email, kind);
+    const party = state.parties.find(p => p?.kind === kind && String(p?.email || '').trim().toLowerCase() === email);
+    if (party) party.notes = (document.getElementById('party-notes') as HTMLInputElement | null)?.value.trim() || '';
+    saveState();
+    closeModal('party-modal');
+    renderAll();
+    showToast(`${meta.singular} added!`);
+  }
+  function removeParty(kind: PartyKind, key: string) {
+    if (!Array.isArray(state.parties)) return;
+    const target = normalizePartyText(key);
+    state.parties = state.parties.filter(p => !(p?.kind === kind && (normalizePartyText(p?.email) || normalizePartyText(p?.name)) === target));
+    saveState();
+    renderParties(kind);
+    showToast(`${PARTY_META[kind].singular} removed`);
+  }
+
+  // DUE SETTLEMENT (OLDEST DATE FIRST, ONE ENTRY AT A TIME)
+  function getPendingDues(kind: PartyKind, key: string) {
+    const dueType = kind === 'buyers' ? 'out' : 'in';
+    const txs = Array.isArray(state.transactions) ? state.transactions : [];
+    const indexed = txs.map((tx: any, idx: number) => ({ tx, idx }))
+      .filter(({ tx }) => !tx?.isDueSettlement && tx?.type === dueType && resolvePartyKey(tx) === key);
+    indexed.sort((a, b) => {
+      const da = String(a.tx.date || '');
+      const db = String(b.tx.date || '');
+      if (da !== db) return da.localeCompare(db);
+      return b.idx - a.idx;
+    });
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    return indexed.map(({ tx }) => {
+      const amount = Number(tx.amount || 0);
+      const settled = Number(tx.settledAmount || 0);
+      return { tx, date: String(tx.date || ''), amount, settled, remaining: round2(Math.max(0, amount - settled)) };
+    }).filter(e => e.remaining > 0.004);
+  }
+  function allocateFIFO(dues: ReturnType<typeof getPendingDues>, amount: number) {
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    let left = Math.max(0, Number(amount) || 0);
+    const allocations: Array<{ txId: string; amount: number; date: string; full: boolean; entryAmount: number }> = [];
+    for (const entry of dues) {
+      if (left <= 0.004) break;
+      const take = round2(Math.min(left, entry.remaining));
+      if (take <= 0.004) continue;
+      allocations.push({ txId: entry.tx.id, amount: take, date: entry.date, full: take + 0.004 >= entry.remaining, entryAmount: entry.amount });
+      left = round2(left - take);
+    }
+    return { allocations, total: round2(allocations.reduce((s, a) => s + a.amount, 0)), leftover: Math.max(0, left) };
+  }
+  function openDueModal(kind: PartyKind, key: string) {
+    const party = getPartiesByKind(kind).find(p => p.key === key);
+    if (!party) return;
+    const dues = getPendingDues(kind, key);
+    const pendingTotal = dues.reduce((s, e) => s + e.remaining, 0);
+    if (pendingTotal <= 0.004) { showToast('No pending dues to clear'); return; }
+    const meta = PARTY_META[kind];
+    const isCollect = kind === 'buyers';
+    const set = (id: string, val: string) => { const el = document.getElementById(id); if (el) (el as HTMLInputElement).value = val; };
+    set('due-kind', kind);
+    set('due-key', key);
+    set('due-party-name', party.name);
+    set('due-total', String(pendingTotal));
+    set('due-amount', pendingTotal.toFixed(2));
+    set('due-date', todayISO());
+    set('due-notes', '');
+    const titleEl = document.getElementById('due-modal-title');
+    if (titleEl) titleEl.textContent = isCollect ? 'Collect Due' : 'Pay Due';
+    const subtitleEl = document.getElementById('due-modal-subtitle');
+    if (subtitleEl) { subtitleEl.textContent = `${meta.singular}: ${party.name} • oldest dues cleared first`; subtitleEl.className = `text-[11px] ${meta.subtext} mt-0.5`; }
+    const headerEl = document.getElementById('due-modal-header');
+    if (headerEl) headerEl.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between`;
+    const submitEl = document.getElementById('due-submit-btn');
+    if (submitEl) { submitEl.textContent = isCollect ? 'Collect Due' : 'Pay Due'; submitEl.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm transition cursor-pointer`; }
+    const summaryEl = document.getElementById('due-summary');
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Pending Dues</p>
+            <p class="text-sm font-extrabold text-amber-800 dark:text-amber-300 mt-0.5">${formatINR(pendingTotal)} <span class="text-[10px] font-semibold">across ${dues.length} ${dues.length === 1 ? 'entry' : 'entries'}</span></p>
+          </div>
+          <p class="text-[10px] font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">Oldest: ${escapeHtml(dues[0].date)}</p>
+        </div>`;
+    }
+    updateDuePreview();
+    openModal('due-modal');
+    setTimeout(() => (document.getElementById('due-amount') as HTMLInputElement | null)?.focus(), 50);
+  }
+  function updateDuePreview() {
+    const preview = document.getElementById('due-preview');
+    if (!preview) return;
+    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
+    const pendingTotal = Number((document.getElementById('due-total') as HTMLInputElement | null)?.value) || 0;
+    const entered = parseFloat((document.getElementById('due-amount') as HTMLInputElement | null)?.value) || 0;
+    const dues = getPendingDues(kind, key);
+    if (!dues.length) { preview.innerHTML = ''; return; }
+    if (entered <= 0) {
+      preview.innerHTML = `<p class="text-[11px] font-semibold text-slate-400">Enter an amount to see the oldest-first clearing plan.</p>`;
+      return;
+    }
+    if (entered > pendingTotal + 0.004) {
+      preview.innerHTML = `<p class="text-[11px] font-bold text-rose-600 dark:text-rose-400">Amount exceeds pending dues (${formatINR(pendingTotal)}).</p>`;
+      return;
+    }
+    const { allocations } = allocateFIFO(dues, entered);
+    preview.innerHTML = `
+      <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clears oldest date first, one by one</p>
+      <div class="space-y-1">
+        ${allocations.map((a, i) => `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 text-[11px]">
+            <span class="font-semibold text-slate-600 dark:text-slate-300 truncate">${i + 1}. ${escapeHtml(a.date || 'No date')} <span class="text-[10px] text-slate-400">${a.full ? '(cleared)' : `of ${formatINR(a.entryAmount)}`}</span></span>
+            <span class="font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">${formatINR(a.amount)}</span>
+          </div>`).join('')}
+      </div>`;
+  }
+  async function submitDueSettlement(e: Event) {
+    e.preventDefault();
+    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
+    const partyName = (document.getElementById('due-party-name') as HTMLInputElement | null)?.value.trim() || key;
+    const pendingTotal = Number((document.getElementById('due-total') as HTMLInputElement | null)?.value) || 0;
+    const amount = parseFloat((document.getElementById('due-amount') as HTMLInputElement | null)?.value) || 0;
+    const date = (document.getElementById('due-date') as HTMLInputElement | null)?.value || todayISO();
+    const notes = (document.getElementById('due-notes') as HTMLInputElement | null)?.value.trim() || '';
+    if (amount <= 0) { showToast('Enter an amount greater than 0', 'error'); return; }
+    if (amount > pendingTotal + 0.004) { showToast(`Amount exceeds pending dues (${formatINR(pendingTotal)})`, 'error'); return; }
+    const dues = getPendingDues(kind, key);
+    const { allocations, total } = allocateFIFO(dues, amount);
+    if (!allocations.length) { showToast('No pending dues to clear', 'error'); return; }
+    const isCollect = kind === 'buyers';
+    const tx = {
+      id: uid(),
+      createdAt: new Date().toISOString(),
+      type: isCollect ? 'in' : 'out',
+      amount: total,
+      date,
+      party: partyName,
+      partyEmail: key.includes('@') ? key : '',
+      mode: 'Cash',
+      modes: ['Cash'],
+      payments: [{ mode: 'Cash', amount: total }],
+      notes,
+      isDueSettlement: true,
+      settlementKind: isCollect ? 'collect' : 'pay',
+      allocations: allocations.map(a => ({ txId: a.txId, amount: a.amount })),
+    };
+    ensureBillRecord(tx, state);
+    state.transactions.unshift(tx);
+    recalculateSettlements();
+    saveState();
+    closeModal('due-modal');
+    renderAll();
+    showToast(`${isCollect ? 'Collected' : 'Paid'} ${formatINR(total)} across ${allocations.length} ${allocations.length === 1 ? 'entry' : 'entries'} (oldest first)`);
   }
 
   function renderPartyLedgerHtml(kind: PartyKind, party: ReturnType<typeof getPartiesByKind>[number]): string {
@@ -1683,18 +2042,35 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const avatarCls = kind === 'buyers'
       ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
       : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300';
+    const dueType = kind === 'buyers' ? 'out' : 'in';
     const rowsHtml = withBal.length
       ? withBal.map(({ tx: t, runningBalance }: any) => {
           const isIn = t.type === 'in';
           const part = formatTxParticulars(t);
+          const isDueEntry = !t.isDueSettlement && t.type === dueType && Number(t.amount) > 0;
+          const settled = Number(t.settledAmount || 0);
+          const pending = Math.max(0, Number(t.amount || 0) - settled);
+          const dueBadge = t.isDueSettlement
+            ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${kind === 'buyers' ? 'COLLECTED' : 'PAID'}</span>`
+            : isDueEntry
+              ? (pending <= 0.004
+                ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">SETTLED</span>`
+                : settled > 0.004
+                  ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">PARTIAL</span>`
+                  : `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">DUE</span>`)
+              : '';
+          const dueMeta = isDueEntry && pending > 0.004 && settled > 0.004 ? ` • Pending: ${formatINR(pending)}` : '';
+          const settlementMeta = t.isDueSettlement && Array.isArray(t.allocations) ? ` • Cleared ${t.allocations.length} ${t.allocations.length === 1 ? 'due' : 'dues'}` : '';
+          const rowTitle = part || (t.isDueSettlement ? (kind === 'buyers' ? 'Due Collected' : 'Due Paid') : (isIn ? 'Payment Received' : 'Payment Given'));
           return `
             <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
-                  <p class="text-sm font-bold truncate">${escapeHtml(part || (isIn ? 'Payment Received' : 'Payment Given'))}</p>
+                  ${dueBadge}
+                  <p class="text-sm font-bold truncate">${escapeHtml(rowTitle)}</p>
                 </div>
-                <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}</p>
+                <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
               </div>
               <div class="text-right shrink-0">
                 <p class="whitespace-nowrap text-sm font-extrabold ${isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</p>
@@ -1703,13 +2079,28 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             </div>`;
         }).join('')
       : `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No entries for this user yet.</div>`;
+    const dues = getPendingDues(kind, party.key);
+    const pendingTotal = dues.reduce((s, e) => s + e.remaining, 0);
+    const dueBannerHtml = `
+      <div class="p-3.5 rounded-2xl ${pendingTotal > 0.004 ? 'bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'} flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <p class="text-[10px] font-bold uppercase tracking-wider ${pendingTotal > 0.004 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-400'}">Pending Dues • Oldest First</p>
+          <p class="text-sm font-extrabold mt-0.5">${formatINR(pendingTotal)} <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">${dues.length ? `across ${dues.length} ${dues.length === 1 ? 'entry' : 'entries'} • Oldest: ${escapeHtml(dues[0].date)}` : '• All cleared'}</span></p>
+        </div>
+        ${pendingTotal > 0.004
+          ? `<button type="button" onclick="openDueModal('${kind}', ${jsArg(party.key)})" class="px-3.5 py-2 rounded-xl ${kind === 'buyers' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0">${kind === 'buyers' ? 'Collect Due' : 'Pay Due'}</button>`
+          : `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">Cleared</span>`}
+      </div>`;
 
     return `
       <div class="space-y-2.5">
-        <button type="button" onclick="closePartyLedger('${kind}')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
-          Back to ${meta.title}
-        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="closePartyLedger('${kind}')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
+            Back to ${meta.title}
+          </button>
+          ${party.manual && !party.txs.length ? `<button type="button" onclick="removeParty('${kind}', ${jsArg(party.key)})" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/40 text-rose-600 dark:text-rose-400 text-xs font-bold transition cursor-pointer">Remove ${meta.singular}</button>` : ''}
+        </div>
 
         <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
           <div class="flex items-center gap-3">
@@ -1719,7 +2110,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                 <h3 class="text-base font-extrabold truncate">${escapeHtml(party.name)}</h3>
                 <span class="px-2 py-0.5 rounded-full text-[9px] font-bold ${avatarCls} shrink-0">${meta.singular}</span>
               </div>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(party.email || 'No Gmail on record')}${party.lastDate ? ` • Last: ${escapeHtml(party.lastDate)}` : ''}</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(party.email || 'No Gmail on record')}${party.lastDate ? ` • Last: ${escapeHtml(party.lastDate)}` : ''}${party.notes ? ` • ${escapeHtml(party.notes)}` : ''}</p>
             </div>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1742,9 +2133,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           </div>
         </div>
 
+        ${dueBannerHtml}
+
         <div class="flex items-center justify-between px-1">
           <p class="text-xs font-extrabold uppercase tracking-wider text-slate-400">User Ledger</p>
-          <span class="text-[10px] font-bold text-slate-400">${withBal.length} entries • Read only</span>
+          <span class="text-[10px] font-bold text-slate-400">${withBal.length} entries</span>
         </div>
 
         ${rowsHtml}
@@ -1783,7 +2176,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!container) return;
     const searchEl = document.getElementById(`${kind}-search`) as HTMLInputElement | null;
     const q = ((searchEl && searchEl.value) || '').toLowerCase().trim();
-    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
 
     const selectedKey = activePartyKey[kind];
     if (selectedKey) {
@@ -1795,11 +2187,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       activePartyKey[kind] = null;
     }
 
-    const list = parties.filter(p => !q || `${p.name} ${p.email}`.toLowerCase().includes(q));
+    const list = parties.filter(p => !q || `${p.name} ${p.email} ${p.notes}`.toLowerCase().includes(q));
     if (!list.length) {
       const hint = q
         ? `No matching ${meta.title.toLowerCase()} found.`
-        : `No ${meta.singular.toLowerCase()}s yet. ${meta.title} appear here from ${meta.type === 'in' ? 'Input (Received)' : 'Output (Given)'} entries.`;
+        : `No ${meta.singular.toLowerCase()}s yet. Tap + ${meta.singular} to add one, or ${meta.title} appear here from ${meta.type === 'in' ? 'Input (Received)' : 'Output (Given)'} entries.`;
       container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${escapeHtml(hint)}</div>`;
       return;
     }
@@ -1809,20 +2201,28 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const amountCls = kind === 'buyers'
       ? 'text-emerald-600 dark:text-emerald-400'
       : 'text-rose-600 dark:text-rose-400';
-    container.innerHTML = list.map(p => `
-      <div onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
+    container.innerHTML = list.map(p => {
+      const sub = [p.email || p.lastDate || '', p.email && p.lastDate ? p.lastDate : '', p.notes].filter(Boolean).join(' • ') || '—';
+      const hoverBorderCls = kind === 'buyers'
+        ? 'hover:border-emerald-300 dark:hover:border-emerald-700'
+        : 'hover:border-rose-300 dark:hover:border-rose-700';
+      const pendingDue = getPendingDues(kind, p.key).reduce((s, e) => s + e.remaining, 0);
+      return `
+      <div onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 ${hoverBorderCls} shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0 flex-1">
           <span class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml(p.name.trim().charAt(0).toUpperCase())}</span>
           <div class="min-w-0">
             <p class="text-sm font-bold truncate">${escapeHtml(p.name)}</p>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(p.email || p.lastDate || '—')}${p.email && p.lastDate ? ` • ${escapeHtml(p.lastDate)}` : ''}</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(sub)}</p>
           </div>
         </div>
         <div class="text-right shrink-0">
           <p class="whitespace-nowrap text-sm font-extrabold ${amountCls}">${formatINR(p.totalKind)}</p>
           <p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">${p.kindEntries} ${p.kindEntries === 1 ? 'entry' : 'entries'} • Net ${formatINR(p.net)}</p>
+          ${pendingDue > 0.004 ? `<p class="text-[10px] font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap mt-0.5">Due ${formatINR(pendingDue)}</p>` : ''}
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
   }
   function openPartyLedger(kind: PartyKind, key: string) {
     activePartyKey[kind] = String(key || '');
@@ -1834,7 +2234,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, shareBill, openPublicBill, openItemPickerModal, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, toggleTxMode, updateTxModeAmount, openProductModal, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openAddBuyerModal, openAddSupplierModal, submitParty, removeParty, onPartyEmailInput, onPartyEmailBlur, clearSelectedParty, openDueModal, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
