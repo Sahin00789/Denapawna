@@ -15,7 +15,21 @@ export default function ItemPickerModal() {
               </div>
             </div>
             <div className="p-3.5 space-y-2.5 border-b border-slate-100 dark:border-slate-800 shrink-0">
-              <input id="item-picker-search" type="text" data-oninput="renderItemPicker()" placeholder="Search name, company, SKU, or barcode..." className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <div className="flex items-stretch gap-2">
+                <input id="item-picker-search" type="text" data-oninput="renderItemPicker()" placeholder="Search name, company, SKU, or barcode..." className="flex-1 min-w-0 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                <button
+                  type="button"
+                  data-onclick="openBarcodeScanner('picker')"
+                  title="Scan barcode to select product"
+                  aria-label="Scan barcode to select product"
+                  className="px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                    <circle cx="12" cy="13" r="3" />
+                  </svg>
+                </button>
+              </div>
               <div id="item-picker-cats" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
             </div>
             <form id="item-picker-new-form" data-onsubmit="submitNewItemInPicker(event)" className="hidden p-3.5 space-y-2.5 bg-emerald-50/50 dark:bg-emerald-950/20 border-b border-emerald-200/70 dark:border-emerald-900/50 shrink-0 overflow-y-auto max-h-[60vh]">

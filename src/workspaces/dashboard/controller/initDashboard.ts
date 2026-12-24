@@ -59,7 +59,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     barcode?: string;
     sku?: string;
   }> = [];
-  const PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque', 'Credit'];
+  const PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
   const DUE_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
   let txModes: string[] = ['Cash'];
   let txModeAmounts: Record<string, number> = {};
@@ -670,14 +670,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
       } else if (datedMode && fromItems) {
         const target = netAmount;
-        const diff = Math.round((target - datedTotal) * 100) / 100;
-        if (Math.abs(diff) > 0.009) {
-          splitStatus.innerHTML = diff > 0
-            ? `<span class="text-amber-600 dark:text-amber-400">Paid ${formatINR(datedTotal)} of ${formatINR(target)} • Remaining ${formatINR(diff)}</span> <button type="button" onclick="addRemainingTxPaymentDate()" class="underline font-extrabold text-emerald-600 dark:text-emerald-400 cursor-pointer ml-1">+ Add remaining</button>`
-            : `<span class="text-rose-600 dark:text-rose-400">Payments (${formatINR(datedTotal)}) exceed net total (${formatINR(target)})</span>`;
+        const creditAmt = Math.round((target - datedTotal) * 100) / 100;
+        if (creditAmt < -0.009) {
+          splitStatus.textContent = `Payments (${formatINR(datedTotal)}) exceed net total (${formatINR(target)})`;
+          splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+        } else if (creditAmt > 0.009) {
+          splitStatus.innerHTML = `<span class="text-amber-700 dark:text-amber-400">Paid ${formatINR(datedTotal)} • Auto Credit: <b>${formatINR(creditAmt)}</b></span> <button type="button" onclick="addRemainingTxPaymentDate()" class="underline font-extrabold text-emerald-600 dark:text-emerald-400 cursor-pointer ml-1">+ Pay remaining</button>`;
           splitStatus.className = 'text-[10px] font-bold pt-1';
         } else {
-          splitStatus.textContent = `Paid in full across ${txDatedPayments.length} ${txDatedPayments.length === 1 ? 'entry' : 'entries'} (${formatINR(datedTotal)})`;
+          splitStatus.textContent = `Paid in full (${formatINR(datedTotal)}) • Credit: ₹0`;
           splitStatus.className = 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400 pt-1';
         }
       } else if (!datedMode && txModes.length > 1 && splitsTotal > 0 && fromItems && Math.abs(splitsTotal - netAmount) > 0.009) {
@@ -718,11 +719,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <button type="button" onclick="removeTxItem(${idx})" aria-label="Remove item" class="w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
         </div>
         <div class="flex items-center gap-2">
-          <label class="flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-            <span>₹</span>
-            <input type="number" step="0.01" min="0" value="${it.price}" oninput="updateTxItemPrice(${idx}, this.value)" aria-label="Item rate" class="w-16 px-1.5 py-1 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-            <span>/${escapeHtml(it.unit || 'pcs')}</span>
-          </label>
+          <span class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">${formatINR(it.price)}<span class="text-[10px] font-semibold text-slate-400">/${escapeHtml(it.unit || 'pcs')}</span></span>
           <span class="text-[10px] text-slate-400">×</span>
           <input type="number" step="0.001" min="0.001" value="${it.qty}" oninput="updateTxItemQty(${idx}, this.value)" aria-label="Quantity" class="w-16 px-1.5 py-1 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
           <span id="tx-item-sub-${idx}" class="ml-auto text-xs font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">${formatINR(it.price * it.qty)}</span>
@@ -1246,8 +1243,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const datedValid = datedMode
       ? txDatedPayments.filter(p => Number(p.amount) > 0 && p.date).sort((a, b) => a.date.localeCompare(b.date))
       : [];
-    if (datedMode && datedValid.length === 0) {
-      showToast('Enter a valid date and amount (> 0) for at least one payment', 'error');
+    if (datedMode && itemsTotal <= 0 && datedValid.length === 0) {
+      showToast('Add stock item(s) or enter a payment amount (> 0)', 'error');
       return;
     }
     const datedTotal = datedValid.reduce((s, p) => s + Number(p.amount || 0), 0);
@@ -1298,11 +1295,16 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const splitPayments = selectedModes
       .map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }))
       .filter(p => p.amount > 0);
-    const payments = datedMode
+    const paidPayments = datedMode
       ? datedValid.map(p => ({ mode: p.mode, amount: Math.round(Number(p.amount) * 100) / 100, date: p.date }))
       : ((selectedModes.length === 1 || splitsTotal <= 0)
           ? [{ mode: selectedModes[0], amount }]
           : splitPayments);
+    const paidAmount = Math.round(paidPayments.reduce((s, p) => s + Number(p.amount || 0), 0) * 100) / 100;
+    const creditAmount = itemsTotal > 0 ? Math.max(0, Math.round((amount - paidAmount) * 100) / 100) : 0;
+    const payments = creditAmount > 0.009
+      ? [...paidPayments, { mode: 'Credit', amount: creditAmount, date }]
+      : paidPayments;
     const modes = Array.from(new Set(payments.map(p => p.mode)));
     const mode = modes.join(', ');
     const notes = (document.getElementById('tx-notes') as HTMLInputElement).value.trim();
@@ -1411,6 +1413,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       type,
       amount,
       subtotal,
+      paidAmount,
+      creditAmount,
       ...(disc.amount > 0 ? { discount: { type: disc.type, value: disc.value, amount: disc.amount } } : {}),
       date,
       party,
@@ -1432,6 +1436,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txDatedPayments = [];
     saveState(); closeModal('tx-modal'); renderAll();
     const parts: string[] = ['Entry saved'];
+    if (creditAmount > 0.009) parts.push(`${formatINR(creditAmount)} auto-credit`);
     if (newProductsAdded > 0) parts.push(`${newProductsAdded} new ${newProductsAdded === 1 ? 'item' : 'items'} created`);
     if (batchesCreated > 0) parts.push(`${batchesCreated} ${batchesCreated === 1 ? 'batch' : 'batches'} added`);
     if (shortfallItems > 0) parts.push(`${shortfallItems} low-stock shortfall`);
@@ -1993,9 +1998,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return;
     }
     if (target === 'picker') {
+      const codeLower = code.toLowerCase();
+      const match = (state.products as ProductRecord[]).find(
+        p => p.isActive !== false && (
+          (p.barcode && p.barcode.toLowerCase() === codeLower) ||
+          (p.sku && p.sku.toLowerCase() === codeLower)
+        ),
+      );
+      if (match) {
+        selectPickerItem(match.id);
+        showToast(`Selected "${match.name}"`);
+        return;
+      }
       const searchEl = document.getElementById('item-picker-search') as HTMLInputElement | null;
       if (searchEl) searchEl.value = code;
       renderItemPicker();
+      showToast(`No product matches "${code}"`);
     }
   }
   function openProductModal(editId = '') {
