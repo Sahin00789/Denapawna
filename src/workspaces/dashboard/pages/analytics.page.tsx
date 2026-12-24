@@ -89,13 +89,21 @@ export default function AnalyticsPage() {
       matchesPeriod(t.date, tab, selectedDate, selectedMonth, selectedYear)
     );
 
+    const ledgerSign = (t: any): 1 | -1 => {
+      if (t?.isDueSettlement) {
+        if (t.settlementKind === 'collect') return 1;
+        if (t.settlementKind === 'pay') return -1;
+        return t.type === 'in' ? 1 : -1;
+      }
+      return t?.type === 'in' ? -1 : 1;
+    };
     const totalIn = filtered
       .filter((t) => t.type === 'in')
       .reduce((s, t) => s + Number(t.amount || 0), 0);
     const totalOut = filtered
       .filter((t) => t.type === 'out')
       .reduce((s, t) => s + Number(t.amount || 0), 0);
-    const balance = totalIn - totalOut;
+    const balance = filtered.reduce((s, t) => s + ledgerSign(t) * Number(t.amount || 0), 0);
     const totalFlow = totalIn + totalOut;
     const inPct = totalFlow > 0 ? Math.round((totalIn / totalFlow) * 100) : 0;
     const outPct = totalFlow > 0 ? 100 - inPct : 0;
@@ -134,7 +142,7 @@ export default function AnalyticsPage() {
       };
       prevParty.amount += amt;
       prevParty.count += 1;
-      prevParty.net += t.type === 'in' ? amt : -amt;
+      prevParty.net += ledgerSign(t) * amt;
       partyMap.set(pKey, prevParty);
 
       const items = Array.isArray(t.items) ? t.items : [];

@@ -62,8 +62,8 @@ export default function ItemPickerModal() {
                   <select id="ip-new-cat" className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
                 </div>
                 <div>
-                  <label htmlFor="ip-new-unit" className="block text-[10px] font-bold text-slate-500 mb-0.5">Base Unit</label>
-                  <select id="ip-new-unit" className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                  <label id="ip-new-unit-label" htmlFor="ip-new-unit" className="block text-[10px] font-bold text-slate-500 mb-0.5">Unit</label>
+                  <select id="ip-new-unit" data-onchange="syncPickerUnitLabels()" className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     <option value="pcs">pcs</option>
                     <option value="kg">kg</option>
                     <option value="g">g</option>
@@ -74,12 +74,15 @@ export default function ItemPickerModal() {
                   </select>
                 </div>
                 <div id="ip-new-packsize-wrap" className="hidden">
-                  <label htmlFor="ip-new-pack-size" className="block text-[10px] font-bold text-slate-500 mb-0.5">Pack Size</label>
-                  <input id="ip-new-pack-size" type="number" step="0.001" min="0.001" defaultValue="1" className="w-full px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                  <label htmlFor="ip-new-pack-size" className="block text-[10px] font-bold text-slate-500 mb-0.5">Pack Size (opt.)</label>
+                  <div className="flex items-stretch rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+                    <input id="ip-new-pack-size" type="number" step="0.001" min="0.001" defaultValue="1" placeholder="1" data-oninput="syncPickerUnitLabels()" className="flex-1 min-w-0 px-2 py-1.5 text-xs font-bold bg-transparent focus:outline-none" />
+                    <span id="ip-new-pack-size-unit" className="px-2 py-1.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-l border-slate-200 dark:border-slate-700 flex items-center shrink-0">pcs</span>
+                  </div>
                 </div>
                 <div id="ip-new-packunit-wrap" className="hidden">
                   <label htmlFor="ip-new-pack-unit" className="block text-[10px] font-bold text-slate-500 mb-0.5">Pack Type</label>
-                  <select id="ip-new-pack-unit" className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                  <select id="ip-new-pack-unit" data-onchange="syncPickerUnitLabels()" className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     <option value="pouch">pouch</option>
                     <option value="packet">packet</option>
                     <option value="bottle">bottle</option>
@@ -93,15 +96,15 @@ export default function ItemPickerModal() {
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <label htmlFor="ip-new-purchase-price" className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-300 mb-0.5">Purchase ₹</label>
+                  <label htmlFor="ip-new-purchase-price" className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-300 mb-0.5">Purchase ₹/<span id="ip-new-pur-unit">pcs</span></label>
                   <input id="ip-new-purchase-price" type="number" step="0.01" min="0" required placeholder="0" className="w-full px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
                 <div>
-                  <label htmlFor="ip-new-price" className="block text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">Selling ₹</label>
+                  <label htmlFor="ip-new-price" className="block text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">Selling ₹/<span id="ip-new-sell-unit">pcs</span></label>
                   <input id="ip-new-price" type="number" step="0.01" min="0" placeholder="Same as cost" className="w-full px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
                 <div>
-                  <label htmlFor="ip-new-qty" className="block text-[10px] font-bold text-slate-500 mb-0.5">Qty</label>
+                  <label htmlFor="ip-new-qty" className="block text-[10px] font-bold text-slate-500 mb-0.5">Qty (<span id="ip-new-qty-unit">pcs</span>)</label>
                   <input id="ip-new-qty" type="number" step="0.001" min="0.001" required defaultValue="1" className="w-full px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
                 <div>

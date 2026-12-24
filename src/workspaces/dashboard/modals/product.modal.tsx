@@ -50,8 +50,8 @@ export default function ProductModal() {
                   <select id="prod-cat" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
                 </div>
                 <div>
-                  <label htmlFor="prod-unit" className="block text-xs font-semibold text-slate-500 mb-1">Base Unit</label>
-                  <select id="prod-unit" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                  <label id="prod-unit-label" htmlFor="prod-unit" className="block text-xs font-semibold text-slate-500 mb-1">Unit</label>
+                  <select id="prod-unit" data-onchange="syncProductUnitLabels()" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     <option value="pcs">pcs</option>
                     <option value="kg">kg</option>
                     <option value="g">g</option>
@@ -62,19 +62,22 @@ export default function ProductModal() {
                   </select>
                 </div>
                 <div className="col-span-2 sm:col-span-1">
-                  <label htmlFor="prod-reorder" className="block text-xs font-semibold text-slate-500 mb-1">Low Stock Alert</label>
+                  <label htmlFor="prod-reorder" className="block text-xs font-semibold text-slate-500 mb-1">Low Stock Alert (<span id="prod-reorder-unit">pcs</span>)</label>
                   <input id="prod-reorder" type="number" step="1" min="0" defaultValue="5" placeholder="5" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
               </div>
 
               <div id="prod-pack-wrap" className="hidden grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
                 <div>
-                  <label htmlFor="prod-pack-size" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Pack Size</label>
-                  <input id="prod-pack-size" type="number" step="0.001" min="0.001" defaultValue="1" placeholder="e.g. 500" className="w-full px-2.5 py-1.5 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                  <label htmlFor="prod-pack-size" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Pack Size (opt.)</label>
+                  <div className="flex items-stretch rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+                    <input id="prod-pack-size" type="number" step="0.001" min="0.001" defaultValue="1" placeholder="1" data-oninput="syncProductUnitLabels()" className="flex-1 min-w-0 px-2.5 py-1.5 text-sm font-bold bg-transparent focus:outline-none" />
+                    <span id="prod-pack-size-unit" className="px-2.5 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-l border-slate-200 dark:border-slate-700 flex items-center shrink-0">pcs</span>
+                  </div>
                 </div>
                 <div>
                   <label htmlFor="prod-pack-unit" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Pack Type</label>
-                  <select id="prod-pack-unit" className="w-full px-2.5 py-1.5 text-sm rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                  <select id="prod-pack-unit" data-onchange="syncProductUnitLabels()" className="w-full px-2.5 py-1.5 text-sm rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     <option value="pouch">pouch</option>
                     <option value="packet">packet</option>
                     <option value="bottle">bottle</option>
@@ -88,6 +91,7 @@ export default function ProductModal() {
                   <label htmlFor="prod-mrp" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">MRP (₹)</label>
                   <input id="prod-mrp" type="number" step="0.01" min="0" placeholder="0" className="w-full px-2.5 py-1.5 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
+                <p id="prod-pack-summary" className="col-span-2 sm:col-span-3 text-[10px] font-medium text-slate-500 dark:text-slate-400">Stock &amp; rates are counted per pouch (1 pcs pouch).</p>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -124,15 +128,15 @@ export default function ProductModal() {
 
               <div id="prod-price-qty-wrap" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50">
                 <div>
-                  <label htmlFor="prod-purchase-price" className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-300 mb-1">Purchase ₹</label>
+                  <label htmlFor="prod-purchase-price" className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-300 mb-1">Purchase ₹/<span id="prod-pur-unit">pcs</span></label>
                   <input id="prod-purchase-price" type="number" step="0.01" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
                 <div>
-                  <label htmlFor="prod-price" className="block text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-1">Selling ₹</label>
+                  <label htmlFor="prod-price" className="block text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-1">Selling ₹/<span id="prod-sell-unit">pcs</span></label>
                   <input id="prod-price" type="number" step="0.01" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
                 <div>
-                  <label htmlFor="prod-qty" className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">Opening Qty</label>
+                  <label htmlFor="prod-qty" className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">Opening Qty (<span id="prod-qty-unit">pcs</span>)</label>
                   <input id="prod-qty" type="number" step="0.001" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
                 <div>

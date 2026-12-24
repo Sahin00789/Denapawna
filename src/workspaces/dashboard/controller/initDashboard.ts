@@ -464,6 +464,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function toggleTaxFields() { const enabled = document.getElementById('tax-enabled').checked; const wrap = document.getElementById('tax-fields-wrap'); wrap.classList.toggle('opacity-50', !enabled); wrap.classList.toggle('pointer-events-none', !enabled); }
   function saveTaxSetup(e) { e.preventDefault(); state.tax = { enabled: document.getElementById('tax-enabled').checked, label: document.getElementById('tax-label').value.trim() || 'GST', rate: parseFloat(document.getElementById('tax-rate').value) || 0, mode: document.getElementById('tax-mode').value || 'exclusive', number: document.getElementById('tax-number').value.trim().toUpperCase() }; saveState(); closeModal('tax-setup-modal'); renderAll(); showToast(state.tax.enabled ? `${state.tax.label} (${state.tax.rate}%) enabled!` : 'Tax disabled'); }
 
+  // Cash/ledger sign:
+  // - Regular Input (Purchase / stock in) is money spent -> minus (-)
+  // - Regular Output (Sale / stock out) is money earned -> plus (+)
+  // - Due settlements carry money direction: collect = plus (+), pay = minus (-)
+  function getTxLedgerSign(tx: any): 1 | -1 {
+    if (tx?.isDueSettlement) {
+      if (tx.settlementKind === 'collect') return 1;
+      if (tx.settlementKind === 'pay') return -1;
+      return tx.type === 'in' ? 1 : -1;
+    }
+    return tx?.type === 'in' ? -1 : 1;
+  }
+
   function renderDashboardSnapshot() {
     const today = todayISO();
     const todayIn = state.transactions.filter(t => t.type === 'in' && t.date === today).reduce((s,t)=>s+Number(t.amount||0),0);
@@ -554,9 +567,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const today = todayISO();
     const todayIn = state.transactions.filter(t => t.type === 'in' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
     const todayOut = state.transactions.filter(t => t.type === 'out' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const todayNet = state.transactions.filter(t => t.date === today).reduce((s, t) => s + getTxLedgerSign(t) * Number(t.amount || 0), 0);
     const kIn = document.getElementById('kpi-in'); if (kIn) kIn.textContent = formatINR(todayIn);
     const kOut = document.getElementById('kpi-out'); if (kOut) kOut.textContent = formatINR(todayOut);
-    const kNet = document.getElementById('kpi-net'); if (kNet) kNet.textContent = formatINR(todayIn - todayOut);
+    const kNet = document.getElementById('kpi-net');
+    if (kNet) {
+      kNet.textContent = formatINR(todayNet);
+      kNet.className = `text-sm sm:text-base font-extrabold mt-0.5 truncate ${todayNet < 0 ? 'text-rose-600 dark:text-rose-400' : todayNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
+    }
     renderLedger(); renderStock(); renderBusinessProfile(); renderUserProfile(); renderObservers(); renderMonitoredKhatas(); renderParties('buyers'); renderParties('suppliers'); renderDashboardSnapshot();
   }
 
@@ -584,7 +602,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     let running = 0;
     const withBal = indexed.map(({ tx }) => {
       const amt = Number(tx.amount || 0);
-      running += tx.type === 'in' ? amt : -amt;
+      running += getTxLedgerSign(tx) * amt;
       return { tx, runningBalance: running };
     });
     withBal.reverse();
@@ -603,19 +621,20 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     container.innerHTML = list.map(({ tx: t, runningBalance }) => {
       const part = formatTxParticulars(t);
       const isIn = t.type === 'in';
+      const isPlus = getTxLedgerSign(t) > 0;
       const showAllMeta = ledgerTab === 'all';
       return `
         <div onclick="openTxDetailModal('${t.id}')" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
-              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
+              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
               ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isIn ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
             </div>
             <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
           <div class="text-right shrink-0">
-            <p class="whitespace-nowrap text-sm font-extrabold ${isIn ? 'text-emerald-600' : 'text-rose-600'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</p>
+            <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
             ${showAllMeta ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
           </div>
         </div>`;
@@ -1222,10 +1241,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (typeEl) typeEl.value = modalType;
     const isIn = modalType === 'in';
     const titleEl = document.getElementById('tx-modal-title');
-    if (titleEl) titleEl.textContent = isIn ? 'Add Input Entry' : 'Add Output Entry';
+    if (titleEl) titleEl.textContent = isIn ? 'Add Input (Purchase)' : 'Add Output (Sell)';
     const subEl = document.getElementById('tx-modal-subtitle');
     if (subEl) {
-      subEl.textContent = isIn ? 'Purchase / stock in & money received' : 'Sale / stock out & money paid';
+      subEl.textContent = isIn ? 'Purchase • stock in (minus in ledger)' : 'Sell • stock out (plus in ledger)';
       subEl.className = `text-[11px] ${isIn ? 'text-emerald-100' : 'text-rose-100'} mt-0.5`;
     }
     const partyLabel = document.getElementById('tx-party-label');
@@ -1236,7 +1255,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     const txSubmit = document.getElementById('tx-submit-btn');
     if (txSubmit) {
-      txSubmit.textContent = isIn ? 'Save Input Entry' : 'Save Output Entry';
+      txSubmit.textContent = isIn ? 'Save Input (Purchase)' : 'Save Output (Sell)';
       txSubmit.className = `flex-1 py-2.5 rounded-xl ${isIn ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer`;
     }
     const switcher = document.getElementById('tx-type-switcher');
@@ -1497,8 +1516,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (badgeEl) {
       badgeEl.textContent = t.isDueSettlement
         ? (t.type === 'in' ? 'Input • Due Collected' : 'Output • Due Paid')
-        : (t.type === 'in' ? 'Input (Received)' : 'Output (Given)');
-      badgeEl.className = `text-[11px] font-semibold ${t.type === 'in' ? 'text-emerald-600' : 'text-rose-600'}`;
+        : (t.type === 'in' ? 'Input (Purchase)' : 'Output (Sale)');
+      badgeEl.className = `text-[11px] font-semibold ${getTxLedgerSign(t) > 0 ? 'text-emerald-600' : 'text-rose-600'}`;
     }
     document.getElementById('txd-amount').textContent = formatINR(t.amount);
     document.getElementById('txd-date').textContent = t.date;
@@ -1766,6 +1785,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (mfgWrap) mfgWrap.classList.toggle('hidden', next !== 'company');
     if (mfgInput) mfgInput.required = next === 'company';
   }
+  function syncPickerUnitLabels() {
+    const pkg = (document.getElementById('ip-new-packaging-type') as HTMLInputElement | null)?.value === 'packaged' ? 'packaged' : 'loose';
+    const baseUnit = String((document.getElementById('ip-new-unit') as HTMLSelectElement | null)?.value || 'pcs').trim() || 'pcs';
+    const packUnit = String((document.getElementById('ip-new-pack-unit') as HTMLSelectElement | null)?.value || 'packet').trim() || 'packet';
+    const activeUnit = pkg === 'packaged' ? packUnit : baseUnit;
+    const setText = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    setText('ip-new-unit-label', pkg === 'packaged' ? 'Size Unit' : 'Unit');
+    setText('ip-new-pack-size-unit', baseUnit);
+    setText('ip-new-pur-unit', activeUnit);
+    setText('ip-new-sell-unit', activeUnit);
+    setText('ip-new-qty-unit', activeUnit);
+  }
   function setPickerNewPackagingType(pkg: PackagingType) {
     const next: PackagingType = pkg === 'packaged' ? 'packaged' : 'loose';
     const hidden = document.getElementById('ip-new-packaging-type') as HTMLInputElement | null;
@@ -1776,6 +1807,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (pkgBtn) pkgBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'packaged' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
     document.getElementById('ip-new-packsize-wrap')?.classList.toggle('hidden', next !== 'packaged');
     document.getElementById('ip-new-packunit-wrap')?.classList.toggle('hidden', next !== 'packaged');
+    syncPickerUnitLabels();
   }
   function openNewItemInPicker(prefillName = '') {
     const form = document.getElementById('item-picker-new-form');
@@ -2015,6 +2047,21 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (wrap) wrap.classList.toggle('hidden', next !== 'company');
     if (input) input.required = next === 'company';
   }
+  function syncProductUnitLabels() {
+    const pkg = (document.getElementById('prod-packaging-type') as HTMLInputElement | null)?.value === 'packaged' ? 'packaged' : 'loose';
+    const baseUnit = String((document.getElementById('prod-unit') as HTMLSelectElement | null)?.value || 'pcs').trim() || 'pcs';
+    const packUnit = String((document.getElementById('prod-pack-unit') as HTMLSelectElement | null)?.value || 'pouch').trim() || 'pouch';
+    const packSize = Math.max(0.001, parseFloat((document.getElementById('prod-pack-size') as HTMLInputElement | null)?.value || '1') || 1);
+    const activeUnit = pkg === 'packaged' ? packUnit : baseUnit;
+    const setText = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    setText('prod-unit-label', pkg === 'packaged' ? 'Size Unit' : 'Unit');
+    setText('prod-pack-size-unit', baseUnit);
+    setText('prod-reorder-unit', activeUnit);
+    setText('prod-pur-unit', activeUnit);
+    setText('prod-sell-unit', activeUnit);
+    setText('prod-qty-unit', activeUnit);
+    setText('prod-pack-summary', `Stock & rates are counted per ${packUnit} (${packSize} ${baseUnit} ${packUnit}).`);
+  }
   function setProductPackagingType(pkg: PackagingType) {
     const next: PackagingType = pkg === 'packaged' ? 'packaged' : 'loose';
     (document.getElementById('prod-packaging-type') as HTMLInputElement).value = next;
@@ -2023,6 +2070,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (looseBtn) looseBtn.className = `py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${next === 'loose' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
     if (pkgBtn) pkgBtn.className = `py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${next === 'packaged' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
     document.getElementById('prod-pack-wrap')?.classList.toggle('hidden', next !== 'packaged');
+    syncProductUnitLabels();
   }
   function openBarcodeScanner(target = 'product') {
     window.dispatchEvent(new CustomEvent(BARCODE_OPEN_EVENT, { detail: { target } }));
@@ -2998,9 +3046,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const txs = selected && Array.isArray(selected.transactions) ? selected.transactions : [];
     const todayIn = txs.filter(t => t.type === 'in' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
     const todayOut = txs.filter(t => t.type === 'out' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const todayNet = txs.filter(t => t.date === today).reduce((s, t) => s + getTxLedgerSign(t) * Number(t.amount || 0), 0);
     const mIn = document.getElementById('mon-kpi-in'); if (mIn) mIn.textContent = formatINR(todayIn);
     const mOut = document.getElementById('mon-kpi-out'); if (mOut) mOut.textContent = formatINR(todayOut);
-    const mNet = document.getElementById('mon-kpi-net'); if (mNet) mNet.textContent = formatINR(todayIn - todayOut);
+    const mNet = document.getElementById('mon-kpi-net');
+    if (mNet) {
+      mNet.textContent = formatINR(todayNet);
+      mNet.className = `text-sm sm:text-base font-extrabold mt-0.5 truncate ${todayNet < 0 ? 'text-rose-600 dark:text-rose-400' : todayNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
+    }
 
     const container = document.getElementById('monitored-list');
     if (!container) return;
@@ -3019,7 +3072,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     let running = 0;
     const withBal = indexed.map(({ tx }) => {
       const amt = Number(tx.amount || 0);
-      running += tx.type === 'in' ? amt : -amt;
+      running += getTxLedgerSign(tx) * amt;
       return { tx, runningBalance: running };
     });
     withBal.reverse();
@@ -3040,19 +3093,20 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     container.innerHTML = list.map(({ tx: t, runningBalance }) => {
       const part = formatTxParticulars(t);
       const isIn = t.type === 'in';
+      const isPlus = getTxLedgerSign(t) > 0;
       const showAllMeta = monitoredTab === 'all';
       return `
         <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
-              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
+              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
               ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isIn ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
             </div>
             <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
           <div class="text-right shrink-0">
-            <p class="whitespace-nowrap text-sm font-extrabold ${isIn ? 'text-emerald-600' : 'text-rose-600'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</p>
+            <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
             ${showAllMeta ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
           </div>
         </div>`;
@@ -3418,6 +3472,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const rowsHtml = withBal.length
       ? withBal.map(({ tx: t, runningBalance }: any) => {
           const isIn = t.type === 'in';
+          const isPlus = getTxLedgerSign(t) > 0;
           const part = formatTxParticulars(t);
           const dueBase = t?.creditAmount !== undefined ? Math.max(0, Number(t.creditAmount) || 0) : Number(t.amount || 0);
           const isDueEntry = !t.isDueSettlement && t.type === dueType && dueBase > 0;
@@ -3434,19 +3489,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               : '';
           const dueMeta = isDueEntry && pending > 0.004 && settled > 0.004 ? ` • Pending: ${formatINR(pending)}` : '';
           const settlementMeta = t.isDueSettlement && Array.isArray(t.allocations) ? ` • Cleared ${t.allocations.length} ${t.allocations.length === 1 ? 'due' : 'dues'}` : '';
-          const rowTitle = part || (t.isDueSettlement ? (kind === 'buyers' ? 'Due Collected' : 'Due Paid') : (isIn ? 'Payment Received' : 'Payment Given'));
+          const rowTitle = part || (t.isDueSettlement ? (kind === 'buyers' ? 'Due Collected' : 'Due Paid') : (isIn ? 'Purchase / Input' : 'Sale / Output'));
           return `
             <div onclick="openTxDetailModal(${jsArg(t.id)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isIn ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
+                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
                   ${dueBadge}
                   <p class="text-sm font-bold truncate">${escapeHtml(rowTitle)}</p>
                 </div>
                 <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
               </div>
               <div class="text-right shrink-0">
-                <p class="whitespace-nowrap text-sm font-extrabold ${isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</p>
+                <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
                 <p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>
               </div>
             </div>`;
@@ -3603,7 +3658,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!list.length) {
       const hint = q
         ? `No matching ${meta.title.toLowerCase()} found.`
-        : `No ${meta.singular.toLowerCase()}s yet. Tap + ${meta.singular} to add one, or ${meta.title} appear here from ${meta.type === 'in' ? 'Input (Received)' : 'Output (Given)'} entries.`;
+        : `No ${meta.singular.toLowerCase()}s yet. Tap + ${meta.singular} to add one, or ${meta.title} appear here from ${meta.type === 'in' ? 'Input (Purchase)' : 'Output (Sale)'} entries.`;
       container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${escapeHtml(hint)}</div>`;
       return;
     }
@@ -3646,7 +3701,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

@@ -6,8 +6,8 @@ export default function TxEntryModal() {
           <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-md sm:max-w-lg lg:max-w-2xl max-h-[90vh] flex flex-col border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden fade-in">
             <div id="tx-modal-header" className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between shrink-0">
               <div>
-                <h3 id="tx-modal-title" className="text-base font-bold leading-tight">Add Input Entry</h3>
-                <p id="tx-modal-subtitle" className="text-[11px] text-emerald-100 mt-0.5">Record money received or sale in Khata</p>
+                <h3 id="tx-modal-title" className="text-base font-bold leading-tight">Add Input (Purchase)</h3>
+                <p id="tx-modal-subtitle" className="text-[11px] text-emerald-100 mt-0.5">Purchase • stock in (minus in ledger)</p>
               </div>
               <button type="button" data-onclick="closeModal('tx-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none transition cursor-pointer">&times;</button>
             </div>
@@ -20,7 +20,7 @@ export default function TxEntryModal() {
                   data-onclick="setTxModalType('in')"
                   className="py-2 rounded-xl text-xs font-bold transition bg-white dark:bg-slate-900 text-emerald-600 shadow-sm cursor-pointer"
                 >
-                  Input (Received)
+                  Input (Purchase)
                 </button>
                 <button
                   id="tx-type-btn-out"
@@ -28,7 +28,7 @@ export default function TxEntryModal() {
                   data-onclick="setTxModalType('out')"
                   className="py-2 rounded-xl text-xs font-bold transition text-slate-500 cursor-pointer"
                 >
-                  Output (Given)
+                  Output (Sell)
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -43,7 +43,7 @@ export default function TxEntryModal() {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <label id="tx-party-label" htmlFor="tx-party-email" className="block text-xs font-semibold text-slate-500">Received From (Gmail / User)</label>
+                <label id="tx-party-label" htmlFor="tx-party-email" className="block text-xs font-semibold text-slate-500">Supplier / Purchased From (Gmail / User)</label>
                 <input key="tx-party" id="tx-party" type="hidden" defaultValue="" />
                 <input key="tx-party-registered" id="tx-party-registered" type="hidden" defaultValue="false" />
                 <div className="flex items-stretch rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus-within:ring-2 focus-within:ring-emerald-500 overflow-hidden">
@@ -106,7 +106,7 @@ export default function TxEntryModal() {
               </div>
               <div className="pt-1 flex gap-2.5">
                 <button type="button" data-onclick="closeModal('tx-modal')" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Cancel</button>
-                <button id="tx-submit-btn" type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Save Input Entry</button>
+                <button id="tx-submit-btn" type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Save Input (Purchase)</button>
               </div>
             </form>
           </div>
