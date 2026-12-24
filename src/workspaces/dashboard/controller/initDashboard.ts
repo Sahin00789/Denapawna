@@ -1085,54 +1085,30 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     return t?.mode || 'Cash';
   }
   function renderTxDatedPayments() {
-    const modesWrap = document.getElementById('tx-modes-wrap');
-    const splits = document.getElementById('tx-payment-splits');
     const container = document.getElementById('tx-dated-payments');
     if (!container) return;
     if (!txDatedPayments.length) {
-      container.className = 'hidden';
-      container.innerHTML = '';
-      if (modesWrap) modesWrap.classList.remove('hidden');
-      renderTxModes();
-      return;
+      txDatedPayments = [{ date: (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO(), mode: 'Cash', amount: 0 }];
     }
-    if (modesWrap) modesWrap.classList.add('hidden');
-    if (splits) { splits.classList.add('hidden'); splits.innerHTML = ''; }
-    container.className = 'space-y-1.5 pt-1';
-    container.innerHTML = `
-      <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payments Across Multiple Dates</p>
-      ${txDatedPayments.map((p, idx) => `
-        <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-[1fr_auto_auto_auto] gap-1.5 items-center">
-          <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-          <select onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-            ${PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${p.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
-          </select>
-          <input type="number" step="0.01" min="0.01" value="${p.amount > 0 ? p.amount : ''}" oninput="updateTxPaymentDateRow(${idx}, 'amount', this.value)" placeholder="₹0" aria-label="Payment amount" class="w-20 sm:w-24 px-2 py-1.5 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-          <button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
-        </div>`).join('')}`;
+    const showRemove = txDatedPayments.length > 1;
+    container.className = 'space-y-1.5';
+    container.innerHTML = txDatedPayments.map((p, idx) => `
+      <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid ${showRemove ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
+        <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <select onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+          ${PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${p.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+        </select>
+        <input type="number" step="0.01" min="0" value="${p.amount > 0 ? p.amount : ''}" oninput="updateTxPaymentDateRow(${idx}, 'amount', this.value)" placeholder="₹0" aria-label="Payment amount" class="w-20 sm:w-24 px-2 py-1.5 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        ${showRemove ? `<button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
+      </div>`).join('');
   }
   function addTxPaymentDateRow() {
     const defaultDate = (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO();
-    const defaultMode = txModes[0] || 'Cash';
-    if (!txDatedPayments.length) {
-      const itemsTotal = getTxItemsTotal();
-      if (txModes.length > 1 && getTxSplitsTotal() > 0) {
-        txModes.forEach(m => {
-          const a = Number(txModeAmounts[m]) || 0;
-          if (a > 0) txDatedPayments.push({ date: defaultDate, mode: m, amount: a });
-        });
-      } else if (itemsTotal > 0) {
-        const netTarget = Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100);
-        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: netTarget });
-      } else {
-        txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: 0 });
-      }
-    } else {
-      const itemsTotal = getTxItemsTotal();
-      const netTarget = itemsTotal > 0 ? Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100) : 0;
-      const rem = itemsTotal > 0 ? Math.max(0, Math.round((netTarget - getTxDatedPaymentsTotal()) * 100) / 100) : 0;
-      txDatedPayments.push({ date: todayISO(), mode: defaultMode, amount: rem });
-    }
+    const defaultMode = txDatedPayments[txDatedPayments.length - 1]?.mode || 'Cash';
+    const itemsTotal = getTxItemsTotal();
+    const netTarget = itemsTotal > 0 ? Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100) : 0;
+    const rem = itemsTotal > 0 ? Math.max(0, Math.round((netTarget - getTxDatedPaymentsTotal()) * 100) / 100) : 0;
+    txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: rem });
     renderTxDatedPayments();
     syncTxAmount();
   }
@@ -1141,7 +1117,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const netTarget = Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100);
     const rem = Math.max(0, Math.round((netTarget - getTxDatedPaymentsTotal()) * 100) / 100);
     if (rem <= 0) return;
-    txDatedPayments.push({ date: todayISO(), mode: txModes[0] || 'Cash', amount: rem });
+    txDatedPayments.push({ date: todayISO(), mode: txDatedPayments[txDatedPayments.length - 1]?.mode || 'Cash', amount: rem });
     renderTxDatedPayments();
     syncTxAmount();
   }
@@ -1154,6 +1130,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     syncTxAmount();
   }
   function removeTxPaymentDateRow(idx: number) {
+    if (txDatedPayments.length <= 1) return;
     txDatedPayments.splice(idx, 1);
     renderTxDatedPayments();
     syncTxAmount();
@@ -1249,9 +1226,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txItems = [];
     txModes = ['Cash'];
     txModeAmounts = {};
-    txDatedPayments = [];
+    txDatedPayments = [{ date: todayISO(), mode: 'Cash', amount: 0 }];
     renderTxItems();
-    renderTxModes();
     renderTxDatedPayments();
     syncTxAmount();
     openModal('tx-modal');
