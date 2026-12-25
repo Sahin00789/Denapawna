@@ -3498,20 +3498,41 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const email = String(state.user?.email || '').trim().toLowerCase();
     const url = getUserQrUrl(email);
     if (!url) return null;
-    return { name: String(state.user?.name || nameFromEmail(email)), email, url };
+    const hasBiz = Boolean(state.hasBusiness && String(state.business?.name || '').trim());
+    return {
+      name: String(state.user?.name || nameFromEmail(email)),
+      email,
+      url,
+      hasBusiness: hasBiz,
+      business: hasBiz
+        ? {
+            name: String(state.business?.name || '').trim(),
+            phone: String(state.business?.phone || '').trim(),
+            address: String(state.business?.address || '').trim(),
+            city: String(state.business?.city || '').trim(),
+            pincode: String(state.business?.pincode || '').trim(),
+            taxLabel: String(state.tax?.label || 'GST').trim(),
+            taxNumber: state.tax?.enabled ? String(state.tax?.number || '').trim() : '',
+          }
+        : null,
+    };
   }
   async function shareUserQrSticker() {
     const opts = getUserStickerOptions();
     if (!opts) { showToast('Sign in to generate your QR sticker', 'error'); return; }
     try {
       const jpgBlob = await createUserStickerJpgBlob(opts);
-      const filename = getUserStickerFilename(opts.email, 'jpg');
+      const filename = getUserStickerFilename(opts.email, 'jpg', opts.hasBusiness);
       const file = new File([jpgBlob], filename, { type: 'image/jpeg' });
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({
           files: [file],
-          title: `${opts.name} — Denapawna User QR`,
-          text: 'Scan my Denapawna user QR to add me easily',
+          title: opts.hasBusiness && opts.business?.name
+            ? `${opts.business.name} — Denapawna Business QR`
+            : `${opts.name} — Denapawna Personal QR`,
+          text: opts.hasBusiness && opts.business?.name
+            ? `Scan to connect with ${opts.business.name} on Denapawna`
+            : 'Scan my Denapawna user QR to add me easily',
         });
         return;
       }

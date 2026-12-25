@@ -1,3 +1,4 @@
+// @ts-nocheck — Runs on Supabase Deno Edge Runtime (not Vite/Node TS).
 // Supabase Edge Function: product-images
 // Keeps UNSPLASH_ACCESS_KEY & PIXABAY_API_KEY strictly server-side and caches results
 // in public.product_image_cache using the service role key.
