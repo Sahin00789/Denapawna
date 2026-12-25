@@ -305,12 +305,65 @@ html, body {
   height: 0;
 }
 
+/* ---------------- BILL SHEET SIZING ---------------- */
+.bill-sheet {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.bill-sheet table { table-layout: auto; }
+.bill-sheet tr { break-inside: avoid; page-break-inside: avoid; }
+
 /* ---------------- PRINT ---------------- */
+@page { size: A4 portrait; margin: 10mm; }
 @media print {
   body * { visibility: hidden !important; }
   #bill-print-area, #bill-print-area * { visibility: visible !important; }
-  #bill-print-area { position: fixed; inset: 0; padding: 20px; overflow: visible !important; background: #fff !important; color: #0f172a !important; box-shadow: none !important; border: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  #bill-print-area .bill-sheet { box-shadow: none !important; }
+  #bill-print-area {
+    position: static;
+    display: block;
+    width: 100%;
+    padding: 0 !important;
+    margin: 0;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    border: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  #bill-print-area .bill-sheet {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    background: #fff !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+  /* Compact vertical rhythm so a typical bill fits cleanly on one A4 page */
+  #bill-print-area .bill-sheet .p-4,
+  #bill-print-area .bill-sheet .p-5,
+  #bill-print-area .bill-sheet .sm\:p-5 { padding: 10px !important; }
+  #bill-print-area .bill-sheet .p-3\.5 { padding: 8px !important; }
+  #bill-print-area .bill-sheet .space-y-4 > * + * { margin-top: 8px !important; }
+  #bill-print-area .bill-sheet .space-y-2 > * + * { margin-top: 5px !important; }
+  #bill-print-area .bill-sheet .space-y-1\.5 > * + * { margin-top: 3px !important; }
+  #bill-print-area .bill-sheet .py-2\.5 { padding-top: 6px !important; padding-bottom: 6px !important; }
+  #bill-print-area .bill-sheet #bill-qr { width: 92px !important; height: 92px !important; }
+  #bill-print-area .bill-sheet .bill-no-break { break-inside: avoid; page-break-inside: avoid; }
+  /* Neutralize dark theme backgrounds/borders when printing from a dark session */
+  #bill-print-area [class*="dark:bg-"] { background-color: transparent !important; background-image: none !important; }
+  #bill-print-area [class*="dark:border-"] { border-color: #cbd5e1 !important; }
+  #bill-print-area [class*="dark:text-slate-400"],
+  #bill-print-area [class*="dark:text-slate-300"],
+  #bill-print-area [class*="dark:text-slate-200"] { color: #475569 !important; }
+  #bill-print-area [class*="dark:text-slate-100"],
+  #bill-print-area [class*="dark:text-white"] { color: #0f172a !important; }
 }
 
 /* ---------------- REDUCED MOTION ---------------- */

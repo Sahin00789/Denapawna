@@ -7,7 +7,8 @@ import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatB
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
 import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
-import { downloadUserStickerPng } from '../../../lib/userSticker';
+import { createUserStickerJpgBlob, downloadUserStickerPng, getUserStickerFilename } from '../../../lib/userSticker';
+import { createProductStickerCanvas, downloadProductSticker, printProductSticker } from '../../../lib/sticker';
 import { BARCODE_OPEN_EVENT, BARCODE_SCANNED_EVENT } from '../modals/barcode-scanner.modal';
 import {
   addProductBatch,
@@ -93,6 +94,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let userQrCleanup: (() => void) | undefined;
   let scannedUserResult: { name: string; email: string; isRegistered: boolean } | null = null;
   let userQrScanTarget: 'profile' | 'tx' | 'observer' = 'profile';
+  let currentStickerProductId: string | null = null;
 
   const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
   const nameFromEmail = (email) => {
@@ -2506,12 +2508,67 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <span>Stock value: <b class="text-slate-700 dark:text-slate-200">${formatINR(p.stockValue)}</b></span>
             ${p.mrp > 0 ? `<span>MRP: <b>${formatINR(p.mrp)}</b></span>` : ''}
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-1.5">
             <button type="button" onclick="openRateModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition cursor-pointer">Rate</button>
             <button type="button" onclick="openStockLedgerModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition cursor-pointer">Batches</button>
+            <button type="button" onclick="openProductStickerModal(${jsArg(p.id)})" title="Preview and download 4×6 price sticker" class="py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition cursor-pointer">Sticker</button>
           </div>
         </div>`;
     }).join('');
+  }
+
+  function getStickerBusiness() {
+    return {
+      name: String(state.business?.name || 'Denapawna Store'),
+      phone: String(state.business?.phone || state.user?.phone || ''),
+      address: String(state.business?.address || ''),
+      city: String(state.business?.city || ''),
+      pincode: String(state.business?.pincode || ''),
+    };
+  }
+
+  function getCurrentStickerProduct(): ProductRecord | undefined {
+    return (state.products as ProductRecord[]).find((p) => p.id === currentStickerProductId);
+  }
+
+  async function openProductStickerModal(productId: string) {
+    const product = (state.products as ProductRecord[]).find((p) => p.id === productId);
+    if (!product) { showToast('Product not found', 'error'); return; }
+    currentStickerProductId = productId;
+    const titleEl = document.getElementById('sticker-modal-title');
+    if (titleEl) titleEl.textContent = `${product.name} • 4×6 Sticker`;
+    const imgEl = document.getElementById('sticker-preview-img') as HTMLImageElement | null;
+    try {
+      const canvas = await createProductStickerCanvas(product, getStickerBusiness());
+      if (imgEl) imgEl.src = canvas.toDataURL('image/png');
+      openModal('sticker-modal');
+    } catch (err) {
+      console.warn('Product sticker preview failed:', err);
+      showToast('Could not render sticker preview', 'error');
+    }
+  }
+
+  async function downloadCurrentProductSticker() {
+    const product = getCurrentStickerProduct();
+    if (!product) { showToast('Select a product first', 'error'); return; }
+    try {
+      await downloadProductSticker(product, getStickerBusiness());
+      showToast('4×6 sticker downloaded');
+    } catch (err) {
+      console.warn('Product sticker download failed:', err);
+      showToast('Could not download sticker. Try again.', 'error');
+    }
+  }
+
+  async function printCurrentProductSticker() {
+    const product = getCurrentStickerProduct();
+    if (!product) { showToast('Select a product first', 'error'); return; }
+    try {
+      await printProductSticker(product, getStickerBusiness());
+    } catch (err) {
+      console.warn('Product sticker print failed:', err);
+      showToast('Could not print sticker. Allow pop-ups and try again.', 'error');
+    }
   }
 
   function setProductSourceType(src: SourceType) {
@@ -3380,10 +3437,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <p class="text-xs font-bold text-emerald-700 dark:text-emerald-300 break-all">${escapeHtml(u.email || '—')}</p>
             <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">Scan with another Denapawna account to add you to a khata entry or observer list without typing your Gmail.</p>
             <div class="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
-              <button type="button" onclick="copyUserQrLink()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">Copy Link</button>
-              <button type="button" onclick="shareUserQrLink()" class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer">Share</button>
+              <button type="button" onclick="shareUserQrSticker()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">Share</button>
               <button type="button" onclick="downloadUserQrSticker()" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold transition cursor-pointer">Download 4×6 Sticker</button>
-              <button type="button" onclick="openUserQrScanner('profile')" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition cursor-pointer">Scan User QR</button>
             </div>
           </div>
         </div>
@@ -3439,39 +3494,48 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     userQrScanTarget = target;
     window.dispatchEvent(new Event(USER_QR_OPEN_EVENT));
   }
-  async function copyUserQrLink() {
-    const link = getUserQrUrl(state.user?.email || '');
-    if (!link) { showToast('Sign in to generate your QR link', 'error'); return; }
-    try {
-      await navigator.clipboard.writeText(link);
-      showToast('User QR link copied');
-    } catch {
-      showToast('Could not copy link', 'error');
-    }
+  function getUserStickerOptions() {
+    const email = String(state.user?.email || '').trim().toLowerCase();
+    const url = getUserQrUrl(email);
+    if (!url) return null;
+    return { name: String(state.user?.name || nameFromEmail(email)), email, url };
   }
-  async function shareUserQrLink() {
-    const link = getUserQrUrl(state.user?.email || '');
-    if (!link) { showToast('Sign in to generate your QR link', 'error'); return; }
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: `${state.user?.name || 'User'} — Denapawna`, text: 'Scan my Denapawna QR to add me easily', url: link });
+  async function shareUserQrSticker() {
+    const opts = getUserStickerOptions();
+    if (!opts) { showToast('Sign in to generate your QR sticker', 'error'); return; }
+    try {
+      const jpgBlob = await createUserStickerJpgBlob(opts);
+      const filename = getUserStickerFilename(opts.email, 'jpg');
+      const file = new File([jpgBlob], filename, { type: 'image/jpeg' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `${opts.name} — Denapawna User QR`,
+          text: 'Scan my Denapawna user QR to add me easily',
+        });
         return;
-      } catch (err) {
-        if ((err as any)?.name === 'AbortError') return;
       }
+      // File sharing unavailable on this browser: download the JPG instead.
+      const jpgUrl = URL.createObjectURL(jpgBlob);
+      const a = document.createElement('a');
+      a.href = jpgUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(jpgUrl), 1000);
+      showToast('Sticker JPG downloaded');
+    } catch (err) {
+      if ((err as any)?.name === 'AbortError') return;
+      console.warn('User QR sticker share failed:', err);
+      showToast('Could not share sticker. Try again.', 'error');
     }
-    await copyUserQrLink();
   }
   async function downloadUserQrSticker() {
-    const email = String(state.user?.email || '').trim().toLowerCase();
-    const link = getUserQrUrl(email);
-    if (!link) { showToast('Sign in to generate your QR sticker', 'error'); return; }
+    const opts = getUserStickerOptions();
+    if (!opts) { showToast('Sign in to generate your QR sticker', 'error'); return; }
     try {
-      await downloadUserStickerPng({
-        name: state.user?.name || nameFromEmail(email),
-        email,
-        url: link,
-      });
+      await downloadUserStickerPng(opts);
       showToast('4×6 sticker downloaded');
     } catch (err) {
       console.warn('User QR sticker download failed:', err);
@@ -4343,20 +4407,26 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function renderParties(kind: PartyKind) {
     const meta = PARTY_META[kind];
     const parties = getPartiesByKind(kind);
-    const badgeCls = `px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${parties.length ? meta.badgeActive : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`;
+    const isLocked = kind === 'customers' && !state.hasBusiness;
+    const badgeCls = `${isLocked ? 'hidden ' : ''}px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${parties.length ? meta.badgeActive : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`;
     document.querySelectorAll(`[data-${kind}-count]`).forEach(el => {
       const node = el as HTMLElement;
       node.textContent = String(parties.length);
       node.className = badgeCls;
     });
     const navBase = 'drawer-btn w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition';
-    const navIdle = 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800';
+    const navIdle = isLocked
+      ? 'text-slate-700 dark:text-slate-200 opacity-50 cursor-not-allowed'
+      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800';
     const navActive = kind === 'customers'
       ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
       : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300';
-    document.querySelectorAll(`[data-view="${kind}"]`).forEach(el => {
-      const btn = el as HTMLElement;
-      const active = currentView === kind;
+    document.querySelectorAll(`button.drawer-btn[data-view="${kind}"]`).forEach(el => {
+      const btn = el as HTMLButtonElement;
+      const active = !isLocked && currentView === kind;
+      btn.disabled = isLocked;
+      btn.setAttribute('aria-disabled', String(isLocked));
+      btn.title = isLocked ? 'Set up a business profile to unlock Customers' : '';
       btn.className = `${navBase} ${active ? navActive : navIdle}`;
       if (active) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
@@ -4504,6 +4574,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     openMultiBillModal(party.key, '', party.name, party.email || '');
   }
   function openAddPartyModal(kind: PartyKind) {
+    if (kind === 'customers' && !state.hasBusiness) {
+      showToast('Set up a business to unlock Customers');
+      openBusinessWizard();
+      return;
+    }
     const meta = PARTY_META[kind];
     const kindInput = document.getElementById('add-party-kind') as HTMLInputElement | null;
     const header = document.getElementById('add-party-header');
@@ -4530,6 +4605,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function submitAddParty(e: Event) {
     e.preventDefault();
     const kind: PartyKind = (document.getElementById('add-party-kind') as HTMLInputElement | null)?.value === 'customers' ? 'customers' : 'suppliers';
+    if (kind === 'customers' && !state.hasBusiness) {
+      showToast('Set up a business to unlock Customers');
+      openBusinessWizard();
+      return;
+    }
     const name = String((document.getElementById('add-party-name') as HTMLInputElement | null)?.value || '').trim();
     const email = normalizePartyText((document.getElementById('add-party-email') as HTMLInputElement | null)?.value || '');
     const notes = String((document.getElementById('add-party-notes') as HTMLInputElement | null)?.value || '').trim();
@@ -4560,7 +4640,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, copyUserQrLink, shareUserQrLink, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openProductStickerModal, downloadCurrentProductSticker, printCurrentProductSticker, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

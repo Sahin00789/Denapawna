@@ -247,7 +247,7 @@ function renderPurchaseBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions)
         </span>
       </div>
 
-      <div class="p-4 sm:p-5 space-y-4">
+      <div class="bill-pad p-4 sm:p-5 space-y-4">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/50 space-y-0.5 min-w-0">
             <p class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700 dark:text-rose-300">Purchased From (Supplier)</p>
@@ -274,7 +274,7 @@ function renderPurchaseBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions)
           <div class="overflow-x-auto">${tableHtml}</div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+        <div class="bill-no-break grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div class="space-y-2 order-2 sm:order-1">
             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
               <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
@@ -300,7 +300,7 @@ function renderPurchaseBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions)
         </div>
 
         <div class="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/20 p-3 flex items-center gap-3">
-          <div id="bill-qr" class="w-[116px] h-[116px] shrink-0 rounded-xl bg-white p-1.5 border border-rose-100 flex items-center justify-center"></div>
+          <div id="bill-qr" class="bill-qr w-[96px] h-[96px] shrink-0 rounded-xl bg-white p-1.5 border border-rose-100 flex items-center justify-center"></div>
           <div class="min-w-0 flex-1 space-y-1 text-[10px]">
             <p class="font-extrabold uppercase tracking-wider text-rose-800 dark:text-rose-300">Scan QR to verify purchase bill</p>
             <p class="text-slate-600 dark:text-slate-300">Bill ID: <span class="font-mono font-bold text-slate-900 dark:text-white">${escapeHtml(bill.billId)}</span></p>
@@ -309,7 +309,7 @@ function renderPurchaseBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions)
           </div>
         </div>
 
-        <div class="pt-5 grid grid-cols-2 gap-6 text-[10px] text-slate-400">
+        <div class="bill-no-break pt-4 grid grid-cols-2 gap-6 text-[10px] text-slate-400">
           <div class="pt-6 border-t border-dashed border-slate-300 dark:border-slate-700">
             <p class="font-semibold text-slate-500 dark:text-slate-400">Supplier&apos;s Signature</p>
           </div>
@@ -390,7 +390,7 @@ function renderSellBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): st
         </div>
       </div>
 
-      <div class="p-4 sm:p-5 space-y-4">
+      <div class="bill-pad p-4 sm:p-5 space-y-4">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 items-center">
           <div class="min-w-0 space-y-0.5">
             <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Billed To (Customer)</p>
@@ -409,7 +409,7 @@ function renderSellBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): st
           <div class="overflow-x-auto">${tableHtml}</div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+        <div class="bill-no-break grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div class="space-y-2 order-2 sm:order-1">
             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
               <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
@@ -435,7 +435,7 @@ function renderSellBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): st
         </div>
 
         <div class="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/20 p-3 flex items-center gap-3">
-          <div id="bill-qr" class="w-[116px] h-[116px] shrink-0 rounded-xl bg-white p-1.5 border border-emerald-100 flex items-center justify-center"></div>
+          <div id="bill-qr" class="bill-qr w-[96px] h-[96px] shrink-0 rounded-xl bg-white p-1.5 border border-emerald-100 flex items-center justify-center"></div>
           <div class="min-w-0 flex-1 space-y-1 text-[10px]">
             <p class="font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">Scan QR to verify sales invoice</p>
             <p class="text-slate-600 dark:text-slate-300">Bill ID: <span class="font-mono font-bold text-slate-900 dark:text-white">${escapeHtml(bill.billId)}</span></p>
@@ -444,7 +444,7 @@ function renderSellBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): st
           </div>
         </div>
 
-        <div class="pt-5 grid grid-cols-2 gap-6 text-[10px] text-slate-400">
+        <div class="bill-no-break pt-4 grid grid-cols-2 gap-6 text-[10px] text-slate-400">
           <div class="pt-6 border-t border-dashed border-slate-300 dark:border-slate-700">
             <p class="font-semibold text-slate-500 dark:text-slate-400">Customer&apos;s Signature</p>
           </div>
@@ -526,7 +526,7 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
         </div>
       </div>
 
-      <div class="p-4 sm:p-5 space-y-4">
+      <div class="bill-pad p-4 sm:p-5 space-y-4">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 items-center">
           <div class="min-w-0 space-y-0.5">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Party</p>
@@ -564,7 +564,7 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+        <div class="bill-no-break grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div class="space-y-2 order-2 sm:order-1">
             <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
               <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
@@ -589,7 +589,7 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
         </div>
 
         <div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 flex items-center gap-3">
-          <div id="bill-qr" class="w-[116px] h-[116px] shrink-0 rounded-xl bg-white p-1.5 border border-slate-200 flex items-center justify-center"></div>
+          <div id="bill-qr" class="bill-qr w-[96px] h-[96px] shrink-0 rounded-xl bg-white p-1.5 border border-slate-200 flex items-center justify-center"></div>
           <div class="min-w-0 flex-1 space-y-1 text-[10px]">
             <p class="font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">Scan QR to verify genuineness</p>
             <p class="text-slate-600 dark:text-slate-300">Bill ID: <span class="font-mono font-bold text-slate-900 dark:text-white">${escapeHtml(bill.billId)}</span></p>
@@ -598,7 +598,7 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
           </div>
         </div>
 
-        <div class="pt-5 grid grid-cols-2 gap-6 text-[10px] text-slate-400">
+        <div class="bill-no-break pt-4 grid grid-cols-2 gap-6 text-[10px] text-slate-400">
           <div class="pt-6 border-t border-dashed border-slate-300 dark:border-slate-700">
             <p class="font-semibold text-slate-500 dark:text-slate-400">Party&apos;s Signature</p>
           </div>

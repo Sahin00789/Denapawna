@@ -87,7 +87,7 @@ function crc32(bytes: Uint8Array): number {
 }
 
 /** Injects a pHYs chunk so printers treat the PNG as an exact 4×6 inch image at 300 DPI. */
-async function withPngDpi(blob: Blob, dpi: number): Promise<Blob> {
+export async function withPngDpi(blob: Blob, dpi: number): Promise<Blob> {
   const buf = new Uint8Array(await blob.arrayBuffer());
   const ppm = Math.round(dpi / 0.0254); // pixels per metre
   const chunk = new Uint8Array(21);
@@ -109,11 +109,14 @@ async function withPngDpi(blob: Blob, dpi: number): Promise<Blob> {
   return new Blob([out], { type: 'image/png' });
 }
 
-/** Downloads the user QR as a print-ready 4×6 inch PNG sticker (1200×1800 px @ 300 DPI). */
-export async function downloadUserStickerPng(opts: { name: string; email: string; url: string }): Promise<void> {
+export function getUserStickerFilename(email: string, extension: 'png' | 'jpg'): string {
+  const slug = String(email || 'user').split('@')[0].replace(/[^a-z0-9._-]+/gi, '-') || 'user';
+  return `denapawna-user-qr-${slug}-4x6.${extension}`;
+}
+
+async function renderStickerCanvas(opts: { name: string; email: string; url: string }): Promise<HTMLCanvasElement> {
   const svg = await buildUserStickerSvg(opts);
   const svgUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
-  let pngBlob: Blob;
   try {
     const img = new Image();
     await new Promise<void>((resolve, reject) => {
@@ -126,19 +129,33 @@ export async function downloadUserStickerPng(opts: { name: string; email: string
     canvas.height = H;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas is unavailable');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
     ctx.drawImage(img, 0, 0, W, H);
-    const raw = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!raw) throw new Error('Could not export sticker PNG');
-    pngBlob = await withPngDpi(raw, USER_STICKER_DPI);
+    return canvas;
   } finally {
     URL.revokeObjectURL(svgUrl);
   }
+}
 
-  const slug = String(opts.email || 'user').split('@')[0].replace(/[^a-z0-9._-]+/gi, '-') || 'user';
+/** Creates the 4×6 inch sticker as a JPG blob for sharing. */
+export async function createUserStickerJpgBlob(opts: { name: string; email: string; url: string }): Promise<Blob> {
+  const canvas = await renderStickerCanvas(opts);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+  if (!blob) throw new Error('Could not export sticker JPG');
+  return blob;
+}
+
+/** Downloads the user QR as a print-ready 4×6 inch PNG sticker (1200×1800 px @ 300 DPI). */
+export async function downloadUserStickerPng(opts: { name: string; email: string; url: string }): Promise<void> {
+  const canvas = await renderStickerCanvas(opts);
+  const raw = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!raw) throw new Error('Could not export sticker PNG');
+  const pngBlob = await withPngDpi(raw, USER_STICKER_DPI);
   const pngUrl = URL.createObjectURL(pngBlob);
   const a = document.createElement('a');
   a.href = pngUrl;
-  a.download = `denapawna-user-qr-${slug}-4x6.png`;
+  a.download = getUserStickerFilename(opts.email, 'png');
   document.body.appendChild(a);
   a.click();
   a.remove();
