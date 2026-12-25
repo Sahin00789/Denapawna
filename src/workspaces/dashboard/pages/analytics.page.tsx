@@ -1142,18 +1142,36 @@ export default function AnalyticsPage() {
                 <p className="text-xs text-slate-400 py-2 text-center">All dues are cleared.</p>
               ) : (
                 <div className="space-y-1.5">
-                  {openDues.list.map((d) => (
-                    <div key={d.key} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
-                      <div className="min-w-0">
-                        <p className="font-bold break-words">{d.name}</p>
-                        <p className="text-[10px] text-slate-400">{d.entries} {d.entries === 1 ? 'due' : 'dues'}{d.oldest ? ` • Oldest ${d.oldest}` : ''}</p>
+                  {openDues.list.map((d) => {
+                    const msg = d.kind === 'Collect'
+                      ? `Namaste ${d.name},\nReminder from *${businessName}*: your pending due balance is *${formatINR(d.amount)}*.\nKindly settle when convenient. Thank you!`
+                      : `Namaste ${d.name},\nNote from *${businessName}*: pending payable balance is *${formatINR(d.amount)}*. Thank you!`;
+                    const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                    return (
+                      <div key={d.key} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-bold break-words">{d.name}</p>
+                          <p className="text-[10px] text-slate-400">{d.entries} {d.entries === 1 ? 'due' : 'dues'}{d.oldest ? ` • Oldest ${d.oldest}` : ''}</p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="text-right">
+                            <p className={`font-extrabold ${d.kind === 'Collect' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatINR(d.amount)}</p>
+                            <p className="text-[9px] font-bold uppercase text-slate-400">{d.kind}</p>
+                          </div>
+                          {d.kind === 'Collect' && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold transition shrink-0"
+                            >
+                              Remind
+                            </a>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <p className={`font-extrabold ${d.kind === 'Collect' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatINR(d.amount)}</p>
-                        <p className="text-[9px] font-bold uppercase text-slate-400">{d.kind}</p>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

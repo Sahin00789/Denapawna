@@ -921,9 +921,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     return '';
   }
 
+  function clearLedgerSearch() {
+    const searchEl = document.getElementById('ledger-search') as HTMLInputElement | null;
+    if (searchEl) searchEl.value = '';
+    renderLedger();
+  }
+
   function renderLedger() {
     const searchEl = document.getElementById('ledger-search') as HTMLInputElement | null;
-    const q = ((searchEl && searchEl.value) || '').toLowerCase();
+    const clearBtn = document.getElementById('ledger-search-clear');
+    const metaEl = document.getElementById('ledger-search-meta');
+    const q = ((searchEl && searchEl.value) || '').toLowerCase().trim();
+    const isGlobalSearch = q.length > 0;
+    clearBtn?.classList.toggle('hidden', !isGlobalSearch);
     const container = document.getElementById('ledger-list'); if (!container) return;
 
     // Compute chronological running balance across all transactions (newest entries sit at lower indices).
@@ -943,15 +953,27 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     withBal.reverse();
 
     const list = withBal.filter(({ tx }) => {
-      if (String(tx.date || '') !== selectedLedgerDate) return false;
+      // When searching, scan ALL dates instead of restricting to selectedLedgerDate.
+      if (!isGlobalSearch && String(tx.date || '') !== selectedLedgerDate) return false;
       if (ledgerTab !== 'all' && tx.type !== ledgerTab) return false;
       if (!q) return true;
       const part = formatTxParticulars(tx);
-      return `${tx.party || ''} ${part} ${tx.notes || ''} ${tx.mode || ''} ${tx.date || ''}`.toLowerCase().includes(q);
+      const amtStr = String(tx.amount ?? '');
+      return `${tx.party || ''} ${tx.partyEmail || ''} ${part} ${tx.notes || ''} ${tx.mode || ''} ${tx.date || ''} ${amtStr}`
+        .toLowerCase()
+        .includes(q);
     });
+    if (metaEl) {
+      metaEl.classList.toggle('hidden', !isGlobalSearch);
+      if (isGlobalSearch) {
+        metaEl.textContent = `${list.length} ${list.length === 1 ? 'match' : 'matches'} across all dates`;
+      }
+    }
     if (!list.length) {
       const label = ledgerTab === 'in' ? 'purchase ' : ledgerTab === 'out' ? 'sell ' : '';
-      container.innerHTML = `<div class="p-6 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No ${label}entries on <b>${escapeHtml(formatBillDate(selectedLedgerDate))}</b>.</div>`;
+      container.innerHTML = isGlobalSearch
+        ? `<div class="p-6 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No ${label}entries match "<b>${escapeHtml(q)}</b>" across all dates.</div>`
+        : `<div class="p-6 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No ${label}entries on <b>${escapeHtml(formatBillDate(selectedLedgerDate))}</b>.</div>`;
       return;
     }
     container.innerHTML = list.map(({ tx: t, runningBalance }) => {
@@ -3468,6 +3490,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="space-y-2">
           ${devicesHtml}
         </div>
+      </div>
+
+      <!-- DATA BACKUP & RESTORE CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <h3 class="text-sm font-extrabold break-words">Data Backup</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words">${state.transactions.length} entries • ${state.products.length} items • ${(state.parties || []).length} parties</p>
+          </div>
+          <span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">JSON</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="exportKhataBackup()" class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Backup JSON</button>
+          <button type="button" onclick="triggerRestoreBackup()" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Restore</button>
+        </div>
+        <input id="backup-restore-input" type="file" accept="application/json,.json" class="hidden" onchange="handleRestoreBackupFile(this)" />
       </div>`;
 
     userQrCleanup?.();
@@ -4533,6 +4571,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
             ${txActionLabel}
           </button>
+          ${pendingDue > 0.004 ? `<button type="button" onclick="sendDueReminder('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">Remind</button>` : ''}
           <button type="button" onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
             Ledger
           </button>
@@ -4540,6 +4579,275 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       </div>`;
     }).join('');
   }
+  // FREE 1-TAP WHATSAPP DUE REMINDER (no API key or OTP required)
+  function sendDueReminder(kind: PartyKind, key: string) {
+    const party = getPartiesByKind(kind).find(p => p.key === key);
+    if (!party) return;
+    const pendingDue = getPendingDues(kind, party.key).reduce((s, e) => s + e.remaining, 0);
+    if (pendingDue <= 0.004) {
+      showToast('No pending due for this contact');
+      return;
+    }
+    const bizName = state.hasBusiness && state.business?.name ? String(state.business.name).trim() : 'Denapawna';
+    const digitsMatch = String(party.notes || '').match(/(?:\+?91[\s-]?)?([6-9]\d{9})/);
+    const phone = digitsMatch ? `91${digitsMatch[1]}` : '';
+    const msg = kind === 'customers'
+      ? `Namaste ${party.name},\nReminder from *${bizName}*: your pending due balance is *${formatINR(pendingDue)}*.\nKindly settle when convenient. Thank you!`
+      : `Namaste ${party.name},\nNote from *${bizName}*: pending payable balance is *${formatINR(pendingDue)}*. We will update once settled. Thank you!`;
+    const url = phone
+      ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  // FULL JSON BACKUP & RESTORE
+  function exportKhataBackup() {
+    try {
+      const payload = {
+        app: 'denapawna',
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        state: {
+          hasBusiness: Boolean(state.hasBusiness),
+          business: state.business || {},
+          tax: state.tax || {},
+          categories: Array.isArray(state.categories) ? state.categories : [],
+          products: Array.isArray(state.products) ? state.products : [],
+          transactions: Array.isArray(state.transactions) ? state.transactions : [],
+          bills: Array.isArray(state.bills) ? state.bills : [],
+          parties: Array.isArray(state.parties) ? state.parties : [],
+          observers: Array.isArray(state.observers) ? state.observers : [],
+          monitoredKhatas: Array.isArray(state.monitoredKhatas) ? state.monitoredKhatas : [],
+        },
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `denapawna-backup-${todayISO()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Backup JSON downloaded');
+    } catch (err) {
+      console.warn('Backup export failed:', err);
+      showToast('Could not create backup', 'error');
+    }
+  }
+
+  function triggerRestoreBackup() {
+    const input = document.getElementById('backup-restore-input') as HTMLInputElement | null;
+    if (!input) return;
+    input.value = '';
+    input.click();
+  }
+
+  async function handleRestoreBackupFile(input: HTMLInputElement) {
+    const file = input?.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const next = parsed?.state && typeof parsed.state === 'object' ? parsed.state : parsed;
+      if (!next || typeof next !== 'object' || (!Array.isArray(next.transactions) && !Array.isArray(next.products))) {
+        showToast('Invalid backup JSON file', 'error');
+        return;
+      }
+      const txCount = Array.isArray(next.transactions) ? next.transactions.length : 0;
+      const prodCount = Array.isArray(next.products) ? next.products.length : 0;
+      if (!window.confirm(`Restore backup with ${txCount} entries and ${prodCount} products? Current data will be replaced.`)) {
+        return;
+      }
+      const keepUser = state.user;
+      const keepDevices = state.devices;
+      state.hasBusiness = Boolean(next.hasBusiness);
+      if (next.business && typeof next.business === 'object') state.business = { ...state.business, ...next.business };
+      if (next.tax && typeof next.tax === 'object') state.tax = { ...state.tax, ...next.tax };
+      if (Array.isArray(next.categories)) state.categories = next.categories;
+      if (Array.isArray(next.products)) {
+        const normalized: ProductRecord[] = [];
+        for (const raw of next.products) normalized.push(normalizeProduct(raw, normalized));
+        state.products = normalized;
+      }
+      if (Array.isArray(next.transactions)) state.transactions = next.transactions;
+      if (Array.isArray(next.bills)) state.bills = next.bills;
+      if (Array.isArray(next.parties)) state.parties = next.parties;
+      if (Array.isArray(next.observers)) state.observers = next.observers;
+      if (Array.isArray(next.monitoredKhatas)) state.monitoredKhatas = next.monitoredKhatas;
+      state.user = keepUser;
+      state.devices = keepDevices;
+      saveState();
+      renderAll();
+      showToast(`Backup restored (${txCount} entries, ${prodCount} items)`);
+    } catch (err) {
+      console.warn('Backup restore failed:', err);
+      showToast('Could not read backup file', 'error');
+    } finally {
+      input.value = '';
+    }
+  }
+
+  function printCurrentPartyStatement() {
+    if (!activePartyModalState) return;
+    const { kind, key } = activePartyModalState;
+    const meta = PARTY_META[kind];
+    const party = getPartiesByKind(kind).find(p => p.key === key);
+    if (!party) return;
+
+    const bizName = state.hasBusiness && state.business?.name ? String(state.business.name) : 'Denapawna';
+    const bizLine = state.hasBusiness
+      ? [state.business?.address, state.business?.city, state.business?.pincode].filter(Boolean).join(', ')
+      : '';
+    const bizPhone = state.hasBusiness && state.business?.phone ? `Ph: ${state.business.phone}` : '';
+    const gstLine = state.hasBusiness && state.tax?.enabled && state.tax?.number
+      ? `${state.tax.label || 'GST'}: ${state.tax.number}`
+      : '';
+
+    const pendingDue = getPendingDues(kind, party.key).reduce((s, e) => s + e.remaining, 0);
+    const txs = [...party.txs].sort((a: any, b: any) =>
+      String(a.date || '').localeCompare(String(b.date || '')) || String(a.id || '').localeCompare(String(b.id || '')),
+    );
+    let running = 0;
+    let totalIn = 0;
+    let totalOut = 0;
+    const rowsHtml = txs.map((t: any) => {
+      const amt = Number(t.amount || 0);
+      const sign = getTxLedgerSign(t);
+      running += sign * amt;
+      if (t.isDueSettlement) {
+        // show settlement tag cleanly
+      } else if (t.type === 'out') {
+        totalOut += amt;
+      } else {
+        totalIn += amt;
+      }
+      const badge = t.isDueSettlement
+        ? (sign > 0 ? 'COLLECTED' : 'PAID')
+        : (t.type === 'out' ? 'SELL' : 'PURCHASE');
+      const itemsText = Array.isArray(t.items) && t.items.length
+        ? t.items.map((i: any) => `${i.itemName} × ${i.qty}`).join(', ')
+        : (t.notes || badge);
+      return `
+        <tr>
+          <td>${escapeHtml(formatBillDate(t.date))}</td>
+          <td><span class="tag ${sign > 0 ? 'em' : 'rs'}">${escapeHtml(badge)}</span> ${escapeHtml(itemsText)}</td>
+          <td>${escapeHtml(formatTxModes(t))}</td>
+          <td class="num ${sign > 0 ? 'em' : 'rs'}">${sign > 0 ? '+' : '-'}${escapeHtml(formatINR(amt))}</td>
+          <td class="num">${escapeHtml((running > 0 ? '+' : '') + formatINR(running))}</td>
+        </tr>`;
+    }).join('');
+
+    const generated = new Date().toLocaleString('en-IN');
+    const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(party.name)} - Statement</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 20px; font-size: 11px; }
+  header { border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+  h1 { margin: 0; font-size: 18px; }
+  .muted { color: #64748b; font-size: 10px; }
+  .party { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; background: #f8fafc; }
+  .card .k { font-size: 9px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+  .card .v { font-size: 13px; font-weight: 800; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border-bottom: 1px solid #e2e8f0; padding: 6px 7px; text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; font-size: 9px; text-transform: uppercase; letter-spacing: .04em; color: #475569; }
+  tfoot td { border-top: 2px solid #0f172a; border-bottom: none; font-weight: 800; background: #f8fafc; }
+  .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .em { color: #059669; }
+  .rs { color: #e11d48; }
+  .tag { font-size: 8px; font-weight: 800; padding: 1px 4px; border-radius: 3px; border: 1px solid currentColor; margin-right: 4px; }
+  @media print { body { margin: 10px; } }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>${escapeHtml(bizName)}</h1>
+      ${bizLine ? `<div class="muted">${escapeHtml(bizLine)}</div>` : ''}
+      ${[bizPhone, gstLine].filter(Boolean).length ? `<div class="muted">${escapeHtml([bizPhone, gstLine].filter(Boolean).join(' • '))}</div>` : ''}
+    </div>
+    <div style="text-align:right">
+      <div style="font-weight:800;letter-spacing:.08em;font-size:12px">ACCOUNT STATEMENT</div>
+      <div class="muted">${escapeHtml(generated)}</div>
+    </div>
+  </header>
+  <div class="party">
+    <div>
+      <div class="muted">${escapeHtml(meta.singular.toUpperCase())}</div>
+      <div style="font-size:14px;font-weight:800">${escapeHtml(party.name)}</div>
+      ${party.email ? `<div class="muted">${escapeHtml(party.email)}</div>` : ''}
+      ${party.notes ? `<div class="muted">${escapeHtml(party.notes)}</div>` : ''}
+    </div>
+    <div style="text-align:right">
+      <div class="muted">${txs.length} ${txs.length === 1 ? 'entry' : 'entries'}</div>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card"><div class="k">Total Sell</div><div class="v em">+${escapeHtml(formatINR(totalOut))}</div></div>
+    <div class="card"><div class="k">Total Purchase</div><div class="v rs">-${escapeHtml(formatINR(totalIn))}</div></div>
+    <div class="card"><div class="k">Pending Due</div><div class="v">${escapeHtml(formatINR(pendingDue))}</div></div>
+    <div class="card"><div class="k">Net Balance</div><div class="v ${running >= 0 ? 'em' : 'rs'}">${escapeHtml((running > 0 ? '+' : '') + formatINR(running))}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Details</th>
+        <th>Mode</th>
+        <th class="num">Amount</th>
+        <th class="num">Balance</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml || '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px">No entries yet.</td></tr>'}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="4">Closing Balance</td>
+        <td class="num ${running >= 0 ? 'em' : 'rs'}">${escapeHtml((running > 0 ? '+' : '') + formatINR(running))}</td>
+      </tr>
+    </tfoot>
+  </table>
+</body>
+</html>`;
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc) {
+      iframe.remove();
+      showToast('Unable to open print preview', 'error');
+      return;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+    window.setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        showToast('Print failed on this browser', 'error');
+      } finally {
+        window.setTimeout(() => iframe.remove(), 2000);
+      }
+    }, 150);
+  }
+
   function openPartyLedger(kind: PartyKind, key: string) {
     activePartyKey[kind] = String(key || '');
     activePartyModalState = { kind, key: String(key || '') };
@@ -4647,7 +4955,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openProductStickerModal, downloadCurrentProductSticker, printCurrentProductSticker, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openProductStickerModal, downloadCurrentProductSticker, printCurrentProductSticker, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
