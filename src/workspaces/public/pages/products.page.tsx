@@ -8,6 +8,12 @@ import QrScanner from '../../../components/QrScanner';
 
 const STORAGE_KEY = 'denapawna_state_v2';
 const PINCODE_STORAGE_KEY = 'denapawna_search_pincode';
+const PAGE_SIZE = 48;
+const PUBLIC_LISTING_COLS_WITH_IMAGES =
+  'id, store_name, store_phone, store_address, store_city, store_pincode, store_map_url, product_name, sku, barcode, category, source_type, manufacturer, packaging_type, base_unit, pack_size, pack_unit, selling_rate, mrp, qty, reorder_level, images';
+const PUBLIC_LISTING_COLS_BASE =
+  'id, store_name, store_phone, store_address, store_city, store_pincode, store_map_url, product_name, sku, barcode, category, source_type, manufacturer, packaging_type, base_unit, pack_size, pack_unit, selling_rate, mrp, qty, reorder_level';
+let remoteListingsHasImages = true;
 
 function readSavedPincode(): string {
   try {
@@ -306,8 +312,21 @@ export default function ProductsPortalPage() {
   const [packagingFilter, setPackagingFilter] = useState<'all' | 'loose' | 'packaged'>('all');
   const [inStockOnly, setInStockOnly] = useState(true);
   const [sortBy, setSortBy] = useState<SortKey>('nearest');
+  const [pageLimit, setPageLimit] = useState(PAGE_SIZE);
+  const [debouncedQuery, setDebouncedQuery] = useState(() => (params.get('q') || '').trim());
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedQuery(query.trim());
+      setPageLimit(PAGE_SIZE);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
+  const pinPrefix = pincode.length >= 3 ? pincode.slice(0, 3) : '';
+  const safeSearch = debouncedQuery.replace(/[,()%*\\]/g, ' ').trim();
 
   const activeFilterCount =
     (storeFilter !== 'All' ? 1 : 0) +
@@ -316,31 +335,54 @@ export default function ProductsPortalPage() {
     (!inStockOnly ? 1 : 0) +
     (sortBy !== 'nearest' ? 1 : 0);
 
-  // React Query cache is invalidated automatically by Supabase Realtime on public.store_listings changes.
-  const { data, isPending: loading } = useQuery({
-    queryKey: queryKeys.publicListings,
-    queryFn: async (): Promise<{ items: PublicListing[]; source: 'multi' | 'local'; error: boolean }> => {
+  // Server-filtered, paginated query (cuts egress vs downloading 500 full rows).
+  const { data, isPending: loading, isFetching } = useQuery({
+    queryKey: [...queryKeys.publicListings, pinPrefix, safeSearch, inStockOnly, pageLimit],
+    queryFn: async (): Promise<{ items: PublicListing[]; source: 'multi' | 'local'; error: boolean; hasMore: boolean }> => {
       if (isSupabaseConfigured() && supabase) {
         try {
-          const { data: rows, error } = await supabase
-            .from('store_listings')
-            .select('*')
-            .eq('public_listed', true)
-            .limit(500);
-          if (!error && Array.isArray(rows)) {
-            return { items: rows.map(mapRemoteRowToListing), source: 'multi', error: false };
+          const runQuery = async (cols: string) => {
+            let q = supabase!
+              .from('store_listings')
+              .select(cols)
+              .eq('public_listed', true);
+            if (inStockOnly) q = q.gt('qty', 0);
+            if (pinPrefix) q = q.like('store_pincode', `${pinPrefix}%`);
+            if (safeSearch) {
+              const pat = `%${safeSearch}%`;
+              q = q.or(
+                `product_name.ilike.${pat},manufacturer.ilike.${pat},category.ilike.${pat},sku.ilike.${pat},barcode.ilike.${pat},store_name.ilike.${pat},store_city.ilike.${pat}`,
+              );
+            }
+            return q.order('selling_rate', { ascending: true }).range(0, pageLimit);
+          };
+
+          let { data: rows, error } = await runQuery(
+            remoteListingsHasImages ? PUBLIC_LISTING_COLS_WITH_IMAGES : PUBLIC_LISTING_COLS_BASE,
+          );
+          if (error && remoteListingsHasImages && /images/i.test(String(error.message || ''))) {
+            remoteListingsHasImages = false;
+            const retry = await runQuery(PUBLIC_LISTING_COLS_BASE);
+            rows = retry.data;
+            error = retry.error;
           }
-          return { items: mapStateToListings(readLocalState()), source: 'local', error: Boolean(error) };
+          if (!error && Array.isArray(rows)) {
+            const hasMore = rows.length > pageLimit;
+            const sliced = hasMore ? rows.slice(0, pageLimit) : rows;
+            return { items: sliced.map(mapRemoteRowToListing), source: 'multi', error: false, hasMore };
+          }
+          return { items: mapStateToListings(readLocalState()), source: 'local', error: Boolean(error), hasMore: false };
         } catch {
-          return { items: mapStateToListings(readLocalState()), source: 'local', error: true };
+          return { items: mapStateToListings(readLocalState()), source: 'local', error: true, hasMore: false };
         }
       }
-      return { items: mapStateToListings(readLocalState()), source: 'local', error: false };
+      return { items: mapStateToListings(readLocalState()), source: 'local', error: false, hasMore: false };
     },
   });
   const listings = useMemo(() => data?.items ?? [], [data]);
   const source = data?.source ?? 'local';
   const networkError = data?.error ?? false;
+  const hasMore = data?.hasMore ?? false;
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -633,6 +675,7 @@ export default function ProductsPortalPage() {
             )}
           </div>
         ) : (
+          <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
             {filtered.map(({ item: l, pinScore }) => {
               const inStock = l.qty > 0;
@@ -729,6 +772,19 @@ export default function ProductsPortalPage() {
               );
             })}
           </div>
+          {hasMore && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={isFetching}
+                onClick={() => setPageLimit((n) => n + PAGE_SIZE)}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-xs font-bold text-slate-700 hover:text-emerald-700 shadow-sm transition cursor-pointer disabled:opacity-60"
+              >
+                {isFetching ? 'Loading...' : 'Load more'}
+              </button>
+            </div>
+          )}
+          </>
         )}
       </div>
 

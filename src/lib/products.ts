@@ -217,6 +217,13 @@ export function recomputeProductAggregates(p: ProductRecord): ProductRecord {
   p.price = p.sellingRate;
   p.unit = getDisplayUnit(p);
   p.canonicalKey = buildCanonicalKey(p);
+  // Cap embedded history arrays so khata_states JSONB doesn't grow unboundedly.
+  if (Array.isArray(p.stockHistory) && p.stockHistory.length > 100) {
+    p.stockHistory = p.stockHistory.slice(0, 100);
+  }
+  if (Array.isArray(p.rateHistory) && p.rateHistory.length > 50) {
+    p.rateHistory = p.rateHistory.slice(0, 50);
+  }
   return p;
 }
 

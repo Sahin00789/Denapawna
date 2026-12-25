@@ -32,6 +32,7 @@ interface CacheEntry {
 
 const inFlight = new Map<string, Promise<UnsplashProductImage[]>>();
 let dbCacheTableMissing = false;
+let edgeFnUnavailable = false;
 
 function getUnsplashKey(): string {
   return String(import.meta.env.VITE_UNSPLASH_ACCESS_KEY || '').trim();
@@ -157,9 +158,11 @@ async function readDbCache(queryKey: string): Promise<UnsplashProductImage[]> {
 async function writeDbCache(queryKey: string, items: UnsplashProductImage[]): Promise<void> {
   if (!supabase || dbCacheTableMissing || items.length === 0) return;
   try {
-    // Store permanent Unsplash URLs preferentially (Pixabay /get/ URLs expire in ~24h).
+    // Store compact permanent URLs (Pixabay /get/ URLs expire in ~24h).
     const permanentOnly = items.filter((i) => i.source === 'unsplash');
-    const toStore = (permanentOnly.length >= 3 ? permanentOnly : items).slice(0, 24);
+    const toStore = (permanentOnly.length >= 3 ? permanentOnly : items)
+      .slice(0, 24)
+      .map((i) => ({ id: i.id, url: i.url, thumbUrl: i.thumbUrl, alt: i.alt, source: i.source }));
     const { error } = await supabase.from(CACHE_TABLE).upsert(
       {
         query_key: queryKey,
@@ -306,7 +309,30 @@ export async function fetchProductImages(
     let lastError: Error | null = null;
     const beforeCount = merged.length;
 
-    // 1) Unsplash first — permanent CDN URLs safe to store in DB.
+    // 0) Prefer deployed Supabase Edge Function proxy (keeps API keys strictly server-side).
+    if (supabase && !edgeFnUnavailable) {
+      try {
+        const { data, error } = await supabase.functions.invoke('product-images', {
+          body: { query: queryKey, count: perPage, page },
+        });
+        if (!error && Array.isArray(data?.items)) {
+          addUnique(normalizeCachedItems(data.items));
+          if (merged.length - beforeCount >= 3 || (!unsplashKey && !pixabayKey)) {
+            const capped = merged.slice(0, 24);
+            const nextCache = readCache();
+            nextCache[queryKey] = { ts: Date.now(), items: capped };
+            writeCache(nextCache);
+            return capped;
+          }
+        } else if (error) {
+          edgeFnUnavailable = true;
+        }
+      } catch {
+        edgeFnUnavailable = true;
+      }
+    }
+
+    // 1) Fallback: Unsplash first — permanent CDN URLs safe to store in DB.
     if (unsplashKey) {
       try {
         addUnique(await searchUnsplash(queryKey, perPage, page, unsplashKey));

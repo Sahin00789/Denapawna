@@ -51,6 +51,9 @@ create policy "Owners manage own khata_states"
   using (auth.uid() = owner_id)
   with check (auth.uid() = owner_id);
 
+create index if not exists idx_khata_states_owner_id
+  on public.khata_states (owner_id);
+
 -- =====================================================================
 -- 2. Read-only Observers (cross-user Monitored Khatas)
 -- =====================================================================
@@ -80,6 +83,9 @@ create policy "Observers can view own grants"
   for select
   to authenticated
   using (lower(observer_email) = lower(coalesce(auth.jwt()->>'email', '')));
+
+create index if not exists idx_khata_observers_email_lower
+  on public.khata_observers (lower(observer_email));
 
 drop policy if exists "Observers read shared khata_states" on public.khata_states;
 create policy "Observers read shared khata_states"
@@ -136,6 +142,12 @@ as $$
 $$;
 
 grant execute on function public.get_public_bill(text) to anon, authenticated;
+
+create index if not exists idx_public_bills_upper_id
+  on public.public_bills (upper(bill_id));
+
+create index if not exists idx_public_bills_owner_id
+  on public.public_bills (owner_id);
 
 -- =====================================================================
 -- 4. Registered Profiles (authenticated users only)
@@ -242,6 +254,9 @@ create policy "Owners manage own approvals"
   to authenticated
   using (auth.uid() = owner_id)
   with check (auth.uid() = owner_id);
+
+create index if not exists idx_approvals_owner_created
+  on public.approvals (owner_id, created_at desc);
 
 do $$
 begin
@@ -350,8 +365,9 @@ create policy "Owners manage own product batches"
   using (auth.uid() = owner_id)
   with check (auth.uid() = owner_id);
 
+drop index if exists idx_product_batches_fifo;
 create index if not exists idx_product_batches_fifo
-  on public.product_batches (product_id, status, purchase_date asc, created_at asc);
+  on public.product_batches (owner_id, product_id, status, purchase_date asc, created_at asc);
 
 create table if not exists public.stock_movements (
   id text primary key,
@@ -381,8 +397,9 @@ create policy "Owners manage own stock movements"
   using (auth.uid() = owner_id)
   with check (auth.uid() = owner_id);
 
+drop index if exists idx_stock_movements_product;
 create index if not exists idx_stock_movements_product
-  on public.stock_movements (product_id, date desc, created_at desc);
+  on public.stock_movements (owner_id, product_id, date desc, created_at desc);
 
 -- =====================================================================
 -- 8. Public Store & Product Listings (multi-store lookup by pincode)
@@ -436,8 +453,35 @@ create policy "Owners manage own store listings"
 create index if not exists idx_store_listings_pincode
   on public.store_listings (store_pincode, public_listed);
 
+create index if not exists idx_store_listings_public_search
+  on public.store_listings (public_listed, store_pincode, selling_rate);
+
+create index if not exists idx_store_listings_owner_id
+  on public.store_listings (owner_id);
+
+create extension if not exists pg_trgm;
+
+drop index if exists idx_store_listings_product_name;
 create index if not exists idx_store_listings_product_name
   on public.store_listings (lower(product_name));
+
+create index if not exists idx_store_listings_product_trgm
+  on public.store_listings using gin (product_name gin_trgm_ops);
+
+create index if not exists idx_store_listings_manufacturer_trgm
+  on public.store_listings using gin (manufacturer gin_trgm_ops);
+
+create index if not exists idx_store_listings_store_name_trgm
+  on public.store_listings using gin (store_name gin_trgm_ops);
+
+create index if not exists idx_store_listings_store_city_trgm
+  on public.store_listings using gin (store_city gin_trgm_ops);
+
+create index if not exists idx_profiles_email_trgm
+  on public.profiles using gin (email gin_trgm_ops);
+
+create index if not exists idx_profiles_name_trgm
+  on public.profiles using gin (name gin_trgm_ops);
 
 -- =====================================================================
 -- 9. Shared Product Image Cache (reduces Unsplash/Pixabay API requests)
@@ -468,3 +512,98 @@ create policy "Auth update product image cache"
   for update
   using (auth.uid() is not null)
   with check (auth.uid() is not null);
+
+-- =====================================================================
+-- 10. Optional Maintenance Helper (run periodically via Supabase Cron)
+-- =====================================================================
+create or replace function public.cleanup_stale_records()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.device_sessions
+  where (revoked_at is not null and revoked_at < now() - interval '30 days')
+     or last_seen_at < now() - interval '90 days';
+
+  delete from public.approvals
+  where status in ('approved', 'rejected')
+    and updated_at < now() - interval '90 days';
+
+  delete from public.product_image_cache
+  where updated_at < now() - interval '60 days';
+end;
+$$;
+
+-- =====================================================================
+-- 11. Normalized Transactions Table (Phase 2 migration target from JSONB)
+--     Allows single-row writes & date-range queries instead of full JSONB rewrites.
+-- =====================================================================
+create table if not exists public.transactions (
+  id text primary key,
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  tx_type text not null check (tx_type in ('in', 'out')),
+  tx_date date not null default current_date,
+  party_name text not null default '',
+  party_email text not null default '',
+  amount numeric not null default 0 check (amount >= 0),
+  paid_amount numeric not null default 0 check (paid_amount >= 0),
+  credit_amount numeric not null default 0 check (credit_amount >= 0),
+  settled_amount numeric not null default 0 check (settled_amount >= 0),
+  mode text not null default '',
+  is_due_settlement boolean not null default false,
+  settlement_kind text,
+  notes text not null default '',
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.transactions enable row level security;
+
+drop policy if exists "Owners manage own transactions" on public.transactions;
+create policy "Owners manage own transactions"
+  on public.transactions
+  for all
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
+
+drop policy if exists "Observers read shared transactions" on public.transactions;
+create policy "Observers read shared transactions"
+  on public.transactions
+  for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.khata_observers o
+      where o.owner_id = transactions.owner_id
+        and lower(o.observer_email) = lower(coalesce(auth.jwt()->>'email', ''))
+    )
+  );
+
+create index if not exists idx_transactions_owner_date
+  on public.transactions (owner_id, tx_date desc, created_at desc);
+
+create index if not exists idx_transactions_owner_type_date
+  on public.transactions (owner_id, tx_type, tx_date desc);
+
+-- =====================================================================
+-- 12. Weekly Automated Cleanup via pg_cron (runs only if pg_cron is enabled)
+-- =====================================================================
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule('denapawna_weekly_cleanup')
+    where exists (select 1 from cron.job where jobname = 'denapawna_weekly_cleanup');
+
+    perform cron.schedule(
+      'denapawna_weekly_cleanup',
+      '0 3 * * 0',
+      'select public.cleanup_stale_records();'
+    );
+  end if;
+exception when others then
+  null;
+end $$;

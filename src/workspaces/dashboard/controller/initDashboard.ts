@@ -4759,6 +4759,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         updateApprovalsBadge(rows);
       })
       .catch((err) => console.warn('Approvals load failed:', err?.message || err));
+    const ownerId = String(state.user?.id || '').trim() || undefined;
     return subscribeApprovalsRealtime(
       (payload) => {
         const store = useKhataStore.getState();
@@ -4781,7 +4782,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       },
       (wsStatus) => {
         useKhataStore.getState().setApprovalsWsStatus(wsStatus);
-      }
+      },
+      ownerId,
     );
   }
 
