@@ -624,18 +624,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       }
     }
     if (selectedLedgerMonth) set.add(selectedLedgerMonth);
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
   };
   function setLedgerMonth(ym: string) {
     if (!/^\d{4}-\d{2}$/.test(ym)) return;
-    selectedLedgerMonth = ym;
     const today = todayISO();
+    if (ym > today.slice(0, 7)) return;
+    selectedLedgerMonth = ym;
     if (today.startsWith(ym)) {
       selectedLedgerDate = today;
     } else {
       const monthDates = (Array.isArray(state?.transactions) ? state.transactions : [])
         .map((t: any) => String(t?.date || ''))
-        .filter((d: string) => d.startsWith(ym))
+        .filter((d: string) => d.startsWith(ym) && d <= today)
         .sort((a: string, b: string) => b.localeCompare(a));
       selectedLedgerDate = monthDates[0] || `${ym}-01`;
     }
@@ -643,6 +644,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
   function setLedgerDate(iso: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+    if (iso > todayISO()) return;
     selectedLedgerDate = iso;
     selectedLedgerMonth = iso.slice(0, 7);
     renderAll();
@@ -668,10 +670,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (monthActiveEl) monthActiveEl.textContent = formatMonthLong(selectedLedgerMonth);
     if (monthListEl) {
       const months = getLedgerMonthOptions();
+      const currentMonth = today.slice(0, 7);
       monthListEl.innerHTML = months.map((ym) => {
-        const active = ym === selectedLedgerMonth;
+        const isFuture = ym > currentMonth;
+        const active = !isFuture && ym === selectedLedgerMonth;
         const count = monthCounts.get(ym) || 0;
-        const isCurrent = ym === today.slice(0, 7);
+        const isCurrent = ym === currentMonth;
+        if (isFuture) {
+          return `
+          <button type="button" data-ledger-month="${escapeHtml(ym)}" disabled aria-disabled="true" class="relative shrink-0 px-2.5 py-1 rounded-md sm:rounded-lg border text-center whitespace-nowrap bg-slate-100/70 border-slate-200/60 text-slate-400 dark:bg-slate-800/40 dark:border-slate-800 dark:text-slate-600 opacity-45 cursor-not-allowed">
+            <span class="block text-[10px] font-extrabold leading-none">${escapeHtml(formatMonthShort(ym))}</span>
+          </button>`;
+        }
         return `
           <button type="button" data-ledger-month="${escapeHtml(ym)}" onclick="setLedgerMonth(${jsArg(ym)})" class="relative shrink-0 px-2.5 py-1 rounded-md sm:rounded-lg border text-center whitespace-nowrap transition cursor-pointer ${active ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : isCurrent ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:text-emerald-300' : 'bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/70 dark:border-slate-700 dark:text-slate-200'}">
             <span class="block text-[10px] font-extrabold leading-none">${escapeHtml(formatMonthShort(ym))}</span>
@@ -721,16 +731,25 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       for (let day = 1; day <= daysInMonth; day++) {
         const dd = String(day).padStart(2, '0');
         const iso = `${selectedLedgerMonth}-${dd}`;
-        const active = iso === selectedLedgerDate;
+        const isFuture = iso > today;
+        const active = !isFuture && iso === selectedLedgerDate;
         const isToday = iso === today;
         const count = dateCounts.get(iso) || 0;
         const weekday = yr && mo ? new Date(yr, mo - 1, day).toLocaleDateString('en-IN', { weekday: 'short' }).slice(0, 2) : '';
-        cells.push(`
+        if (isFuture) {
+          cells.push(`
+          <button type="button" data-ledger-date="${iso}" disabled aria-disabled="true" class="relative shrink-0 min-w-[34px] sm:min-w-[38px] px-1.5 py-1 rounded-md sm:rounded-lg border text-center leading-tight bg-slate-100/70 border-slate-200/60 text-slate-400 dark:bg-slate-800/40 dark:border-slate-800 dark:text-slate-600 opacity-45 cursor-not-allowed">
+            <span class="block text-[10px] sm:text-[11px] font-extrabold leading-none">${dd}</span>
+            <span class="block text-[7px] sm:text-[8px] font-bold uppercase opacity-75 leading-none mt-0.5">${weekday}</span>
+          </button>`);
+        } else {
+          cells.push(`
           <button type="button" data-ledger-date="${iso}" onclick="setLedgerDate('${iso}')" class="relative shrink-0 min-w-[34px] sm:min-w-[38px] px-1.5 py-1 rounded-md sm:rounded-lg border text-center leading-tight transition cursor-pointer ${active ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : isToday ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:text-emerald-300' : 'bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/70 dark:border-slate-700 dark:text-slate-200'}">
             <span class="block text-[10px] sm:text-[11px] font-extrabold leading-none">${dd}</span>
             <span class="block text-[7px] sm:text-[8px] font-bold uppercase opacity-75 leading-none mt-0.5">${weekday}</span>
             ${count > 0 ? `<span class="absolute top-0.5 right-0.5 w-1 h-1 rounded-full ${active ? 'bg-white' : 'bg-emerald-500'}"></span>` : ''}
           </button>`);
+        }
       }
       dateListEl.innerHTML = cells.join('');
       const activeDateBtn = dateListEl.querySelector(`[data-ledger-date="${selectedLedgerDate}"]`) as HTMLElement | null;
@@ -1573,7 +1592,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const modalType: 'in' | 'out' = forceType || (ledgerTab === 'out' ? 'out' : 'in');
     setTxModalType(modalType);
     (document.getElementById('tx-amount') as HTMLInputElement).value = '';
-    (document.getElementById('tx-date') as HTMLInputElement).value = selectedLedgerDate || todayISO();
+    const txDateEl = document.getElementById('tx-date') as HTMLInputElement;
+    txDateEl.max = todayISO();
+    txDateEl.value = selectedLedgerDate || todayISO();
     (document.getElementById('tx-notes') as HTMLInputElement).value = '';
     const discValEl = document.getElementById('tx-discount-value') as HTMLInputElement | null;
     if (discValEl) discValEl.value = '';
