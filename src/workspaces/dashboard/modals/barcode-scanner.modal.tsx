@@ -31,7 +31,7 @@ export default function BarcodeScannerModal() {
     <QrScanner
       mode="barcode"
       title="Scan Product Barcode"
-      subtitle="Point camera at EAN, UPC, Code 128, or QR label"
+      subtitle="Point at barcode or QR"
       ariaLabel="Scan product barcode"
       onClose={() => setOpen(false)}
       onScan={(raw) => {

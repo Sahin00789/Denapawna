@@ -5,7 +5,7 @@ export default function SuppliersPage() {
     <SecondaryPageLayout
       id="view-suppliers"
       title="Suppliers"
-      subtitle="Purchase ledger, dues & stats"
+      subtitle="Purchase & dues"
       actions={
         <button
           type="button"
@@ -22,7 +22,7 @@ export default function SuppliersPage() {
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-sm font-extrabold">Suppliers Overview</p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">Tap a user to view their ledger</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Tap for ledger</p>
           </div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Suppliers</span>
         </div>

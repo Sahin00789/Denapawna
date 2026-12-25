@@ -5,7 +5,7 @@ export default function StockPage() {
     <SecondaryPageLayout
       id="view-stock"
       title="Stock & Inventory"
-      subtitle="Manage items, rates & stock ledger"
+      subtitle="Items, rates & batches"
       backView="ledger"
       actions={
         <button

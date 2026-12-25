@@ -7,7 +7,7 @@ export default function ProductModal() {
             <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between shrink-0">
               <div>
                 <h3 id="prod-modal-title" className="text-base font-bold leading-tight">Add Product</h3>
-                <p className="text-[11px] text-emerald-100 mt-0.5">Unique catalog identity &amp; batch-ready stock</p>
+                <p className="text-[11px] text-emerald-100 mt-0.5">Catalog &amp; batch stock</p>
               </div>
               <button type="button" data-onclick="closeModal('product-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none cursor-pointer">&times;</button>
             </div>
@@ -149,7 +149,7 @@ export default function ProductModal() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Product Images <span id="prod-img-count" className="text-emerald-600 dark:text-emerald-400"></span></p>
-                    <p className="text-[10px] text-slate-400">Saved in DB • Change any slot</p>
+                    <p className="text-[10px] text-slate-400">Tap Change to swap</p>
                   </div>
                   <button
                     id="prod-fetch-imgs-btn"

@@ -7,7 +7,7 @@ export default function RateHistoryModal() {
             <div className="px-5 py-4 bg-gradient-to-r from-indigo-600 to-blue-600 text-white flex items-center justify-between shrink-0">
               <div className="min-w-0">
                 <h3 id="rate-prod-name" className="text-base font-bold leading-tight break-words">Product Rates</h3>
-                <p className="text-[11px] text-indigo-100">Purchase rate for buying • Selling rate for selling</p>
+                <p className="text-[11px] text-indigo-100">Buy &amp; sell rates</p>
               </div>
               <button type="button" data-onclick="closeModal('rate-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none cursor-pointer">&times;</button>
             </div>

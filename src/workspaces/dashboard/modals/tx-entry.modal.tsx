@@ -7,7 +7,7 @@ export default function TxEntryModal() {
             <div id="tx-modal-header" className="px-5 py-4 bg-gradient-to-r from-rose-600 to-pink-600 text-white flex items-center justify-between shrink-0">
               <div>
                 <h3 id="tx-modal-title" className="text-base font-bold leading-tight">Add Purchase</h3>
-                <p id="tx-modal-subtitle" className="text-[11px] text-rose-100 mt-0.5">Purchase • stock in (minus in ledger)</p>
+                <p id="tx-modal-subtitle" className="text-[11px] text-rose-100 mt-0.5">Purchase • stock in</p>
               </div>
               <button type="button" data-onclick="closeModal('tx-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none transition cursor-pointer">&times;</button>
             </div>

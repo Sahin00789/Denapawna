@@ -113,7 +113,7 @@ export default function ItemPickerModal() {
                 </div>
               </div>
 
-              <p id="ip-new-hint" className="text-[10px] text-emerald-700 dark:text-emerald-300">Creates a unique product + opening batch automatically when saved.</p>
+              <p id="ip-new-hint" className="text-[10px] text-emerald-700 dark:text-emerald-300">Auto-creates product &amp; batch.</p>
               <button type="submit" className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Add Item</button>
             </form>
             <div id="item-picker-list" className="p-3 space-y-2 overflow-y-auto flex-1"></div>

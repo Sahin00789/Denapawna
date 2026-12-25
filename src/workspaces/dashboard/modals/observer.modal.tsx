@@ -7,7 +7,7 @@ export default function ObserverModal() {
           <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
             <div>
               <h3 className="text-base font-bold leading-tight">Add Observer</h3>
-              <p className="text-[11px] text-emerald-100 mt-0.5">Grant read-only khata access</p>
+              <p className="text-[11px] text-emerald-100 mt-0.5">Read-only access</p>
             </div>
             <button type="button" data-onclick="closeModal('observer-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none transition cursor-pointer">&times;</button>
           </div>

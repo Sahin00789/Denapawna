@@ -22,7 +22,7 @@ export default function UserQrScannerModal() {
   return (
     <QrScanner
       title="Scan User QR"
-      subtitle="Point at the QR code on a user's profile"
+      subtitle="Point at user QR"
       ariaLabel="Scan user QR code"
       onClose={() => setOpen(false)}
       onScan={(raw) => {

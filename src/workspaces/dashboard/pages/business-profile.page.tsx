@@ -5,7 +5,7 @@ export default function BusinessProfilePage() {
     <SecondaryPageLayout
       id="view-business"
       title="Business Profile"
-      subtitle="Manage business details & tax setup"
+      subtitle="Business & tax"
       backView="ledger"
     >
       <div id="business-profile-full" className="space-y-4"></div>

@@ -3,7 +3,7 @@ import { useKhataStore } from '../../../store/useKhataStore';
 import { isSupabaseConfigured, isCloudTableMissing, isProfilesTableMissing, saveKhataStateToCloud, fetchKhataStateFromCloud, subscribeKhataStateRealtime, syncStoreListingsToCloud, syncPublicBillsToCloud, syncObserversToCloud, fetchSharedKhatasFromCloud, resetSupabaseSyncCaches, fetchRegisteredUsers, findRegisteredUserByEmail, fetchApprovalsFromCloud, subscribeApprovalsRealtime, supabase } from '../../../lib/supabase';
 import { queryClient } from '../../../lib/queryClient';
 import { queryKeys } from '../../../lib/queryKeys';
-import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatBillDate, formatBillDateRange, getBillId, getBillUrl, getInvoiceNumber, isMultiBill, verifyBillSnapshot, type BillSnapshot } from '../../../lib/bills';
+import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatBillDate, formatBillDateRange, getBillId, getBillUrl, getInvoiceNumber, verifyBillSnapshot, type BillSnapshot } from '../../../lib/bills';
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
 import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
@@ -1575,7 +1575,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (titleEl) titleEl.textContent = isIn ? 'Purchase' : 'Sell';
     const subEl = document.getElementById('tx-modal-subtitle');
     if (subEl) {
-      subEl.textContent = isIn ? 'Purchase • stock in (minus in ledger)' : 'Sell • stock out (plus in ledger)';
+      subEl.textContent = isIn ? 'Purchase • stock in' : 'Sell • stock out';
       subEl.className = `text-[11px] ${isIn ? 'text-rose-100' : 'text-emerald-100'} mt-0.5`;
     }
     const partyLabel = document.getElementById('tx-party-label');
@@ -2088,7 +2088,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
            ${totalIn > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-rose-700 dark:text-rose-400 font-semibold">Total Purchase</span><span class="font-bold text-rose-700 dark:text-rose-400">-${formatINR(totalIn)}</span></div>` : ''}
            ${totalOut > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-emerald-700 dark:text-emerald-400 font-semibold">Total Sell</span><span class="font-bold text-emerald-700 dark:text-emerald-400">+${formatINR(totalOut)}</span></div>` : ''}
            ${totalIn > 0 && totalOut > 0 ? `<div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700"><span class="font-extrabold">Net (${net >= 0 ? 'Sell' : 'Purchase'})</span><span class="font-extrabold text-sm">${net > 0 ? '+' : net < 0 ? '-' : ''}${formatINR(Math.abs(net))}</span></div>` : ''}`
-        : `<p class="text-[11px] text-slate-400 text-center">Select one or more transactions above to generate a combined bill.</p>`;
+        : `<p class="text-[11px] text-slate-400 text-center">Select entries to combine.</p>`;
     }
   }
   function openMultiBillModal(partyKey: string, preselectTxId?: string, displayName?: string, displayEmail?: string) {
@@ -2171,53 +2171,29 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     if (!bill) return;
     const fullUrl = getBillUrl(bill.billId);
-    const { grandTotal, isMixed, totalIn, totalOut, netBalance } = getBillTotals(bill);
-    const multi = isMultiBill(bill);
-    const lineItems = multi
-      ? (bill.transactions || []).map((ln) => `• ${formatBillDate(ln.date)} [${ln.type === 'in' ? 'PURCHASE' : 'SELL'}] ${ln.particulars || 'Entry'} = ${formatINR(ln.amount)}`).join('\n')
-      : (bill.items.length
-          ? bill.items.map(it => `• ${it.itemName} × ${it.qty} = ${formatINR(Number(it.price || 0) * Number(it.qty || 0))}`).join('\n')
-          : `• General ${bill.type === 'in' ? 'Purchase' : 'Sell'} = ${formatINR(bill.amount)}`);
-    const paymentLines = Array.isArray(bill.payments) && bill.payments.some((p) => Boolean(p.date))
-      ? bill.payments.filter((p) => Number(p.amount) > 0).map((p) => `${p.mode}${p.date ? ` (${formatBillDate(p.date)})` : ''}: ${formatINR(p.amount)}`).join(', ')
-      : (bill.mode || 'Cash');
-    const taxLine = bill.tax?.enabled && Number(bill.tax.rate) > 0
-      ? (bill.tax.mode === 'exclusive'
-          ? `${bill.tax.label} (${bill.tax.rate}%): ${formatINR(bill.amount * (Number(bill.tax.rate) / 100))}`
-          : `Includes ${bill.tax.label} (${bill.tax.rate}%)`)
-      : '';
+    const { grandTotal, isMixed, netBalance } = getBillTotals(bill);
+    const docName = isMixed ? 'Statement' : (bill.type === 'in' ? 'Purchase Bill' : 'Sales Invoice');
+    const amountStr = isMixed
+      ? `${netBalance > 0 ? '+' : netBalance < 0 ? '-' : ''}${formatINR(grandTotal)}`
+      : `${bill.type === 'in' ? '-' : '+'}${formatINR(grandTotal)}`;
+    const bizName = String(bill.business?.name || 'Denapawna').trim();
+    const partyLabel = isMixed ? 'Party' : (bill.type === 'in' ? 'Supplier' : 'Customer');
+    // Put URL once (inside text) so WhatsApp/SMS/clipboard never duplicate the link.
     const text = [
-      `*${bill.business.name || 'Denapawna'}*`,
-      bill.business.address || '',
-      bill.business.phone || '',
-      `${isMixed ? 'Statement' : (bill.type === 'in' ? 'Purchase Bill' : 'Sales Invoice')}: #${getInvoiceNumber(bill)}`,
-      `Bill ID: ${bill.billId}`,
-      `${multi && bill.dateFrom && bill.dateTo && bill.dateFrom !== bill.dateTo ? 'Period' : 'Date'}: ${formatBillDateRange(bill)}`,
-      `${isMixed ? 'Party' : (bill.type === 'in' ? 'Purchased From' : 'Sold To')}: ${bill.party}`,
-      `Payment Mode: ${paymentLines}`,
+      `*${bizName}*`,
+      `${docName} #${getInvoiceNumber(bill)} • *${amountStr}*`,
+      `${formatBillDateRange(bill)} • ${partyLabel}: ${bill.party}`,
       '',
-      lineItems,
-      '',
-      ...(isMixed
-        ? [`Total Purchase: -${formatINR(totalIn)}`, `Total Sell: +${formatINR(totalOut)}`, `Net (${netBalance >= 0 ? 'Sell' : 'Purchase'}): *${netBalance > 0 ? '+' : netBalance < 0 ? '-' : ''}${formatINR(grandTotal)}*`]
-        : [
-            ...(bill.discount && Number(bill.discount.amount) > 0
-              ? [`Subtotal: ${formatINR(bill.subtotal ?? (bill.amount + bill.discount.amount))}`, `Discount${bill.discount.type === 'percent' ? ` (${bill.discount.value}%)` : ''}: -${formatINR(bill.discount.amount)}`]
-              : []),
-            taxLine,
-            `Total: *${formatINR(grandTotal)}*`,
-          ]),
-      bill.notes ? `Note: ${bill.notes}` : '',
-      '',
-      `Verify genuineness: ${fullUrl}`,
-      '_Powered by Denapawna_',
-    ].filter((line, i, arr) => !(line === '' && arr[i - 1] === '')).join('\n');
+      'View & verify bill:',
+      fullUrl,
+    ].join('\n');
+
     if (navigator.share) {
-      navigator.share({ title: `Receipt #${getInvoiceNumber(bill)}`, text, url: fullUrl }).catch(() => {});
+      navigator.share({ title: `${docName} #${getInvoiceNumber(bill)}`, text }).catch(() => {});
     } else if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text)
-        .then(() => showToast('Bill text & verification link copied!'))
-        .catch(() => showToast('Could not copy bill text', 'error'));
+        .then(() => showToast('Bill share message copied!'))
+        .catch(() => showToast('Could not copy bill link', 'error'));
     } else {
       const ta = document.createElement('textarea');
       ta.value = text;
@@ -2225,7 +2201,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       ta.select();
       document.execCommand('copy');
       ta.remove();
-      showToast('Bill text & verification link copied!');
+      showToast('Bill share message copied!');
     }
   }
 
@@ -3222,7 +3198,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               <h2 class="text-xl font-extrabold break-words">${escapeHtml(state.hasBusiness ? b.name : 'Personal Khata')}</h2>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white shrink-0">${state.hasBusiness ? 'Active' : 'Personal Mode'}</span>
             </div>
-            <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? [b.address, b.city, b.pincode].filter(Boolean).join(' • ') || '—' : 'Set up a business to unlock Sell & Stock')}</p>
+            <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? [b.address, b.city, b.pincode].filter(Boolean).join(' • ') || '—' : 'Set up business to unlock Sell & Stock')}</p>
             ${state.hasBusiness && b.mapUrl && /^https?:\/\//i.test(b.mapUrl)
               ? `<a href="${escapeHtml(b.mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white transition">
                   <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><circle cx="12" cy="11" r="3" /></svg>
@@ -3268,7 +3244,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                 <h3 class="text-sm font-extrabold break-words">Tax &amp; GST</h3>
                 <span class="px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${taxPillClass}">${taxStatusLabel}</span>
               </div>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words">Tax preferences applied to bills &amp; receipts</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words">Applied to bills</p>
             </div>
           </div>
           <button type="button" onclick="openTaxSetupModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold shrink-0 transition cursor-pointer">
@@ -3424,7 +3400,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="flex items-center justify-between gap-2">
           <div>
             <h3 class="text-sm font-extrabold">Your User QR</h3>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400">Others can scan this to fetch &amp; select you instantly</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Scan to link you</p>
           </div>
           <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shrink-0">QR ID</span>
         </div>
@@ -3435,7 +3411,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <div class="min-w-0 flex-1 space-y-2 text-center sm:text-left">
             <p class="text-sm font-extrabold break-words">${escapeHtml(u.name || 'User')}</p>
             <p class="text-xs font-bold text-emerald-700 dark:text-emerald-300 break-all">${escapeHtml(u.email || '—')}</p>
-            <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">Scan with another Denapawna account to add you to a khata entry or observer list without typing your Gmail.</p>
+            <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">Scan to add as party or observer.</p>
             <div class="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
               <button type="button" onclick="shareUserQrSticker()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">Share</button>
               <button type="button" onclick="downloadUserQrSticker()" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold transition cursor-pointer">Download 4×6 Sticker</button>
@@ -3475,7 +3451,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="flex items-center justify-between gap-2">
           <div>
             <h3 class="text-sm font-extrabold">Logged Devices</h3>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400">Active sessions signed in to your account</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Signed-in devices</p>
           </div>
           <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 shrink-0">${devices.length} active</span>
         </div>
@@ -3851,7 +3827,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const container = document.getElementById('monitored-list');
     if (!container) return;
     if (!selected) {
-      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No monitored khatas yet. Entries recorded for your Gmail appear in "My Ledger" once you register, and a business khata appears here when your Gmail is added as an observer.</div>`;
+      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No monitored khatas yet. Shared khatas appear here.</div>`;
       return;
     }
 
@@ -4139,7 +4115,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return;
     }
     if (totalEntered <= 0) {
-      preview.innerHTML = `<p class="text-[11px] font-semibold text-slate-400">Enter payment amount(s) to see the oldest-first clearing plan.</p>`;
+      preview.innerHTML = `<p class="text-[11px] font-semibold text-slate-400">Enter amount to preview.</p>`;
       if (submitEl) { submitEl.disabled = true; submitEl.textContent = isCollect ? 'Collect Due' : 'Pay Due'; }
       return;
     }
@@ -4158,7 +4134,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const { allocations, total } = allocateFIFO(dues, totalEntered);
     const remainingAfter = Math.max(0, Math.round((pendingTotal - total) * 100) / 100);
     preview.innerHTML = `
-      <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clears oldest date first, one by one</p>
+      <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Oldest date first</p>
       <div class="space-y-1">
         ${allocations.map((a, i) => {
           const hit = dues.find(d => d.tx.id === a.txId);

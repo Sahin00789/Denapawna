@@ -5,7 +5,7 @@ export default function CustomersPage() {
     <SecondaryPageLayout
       id="view-customers"
       title="Customers"
-      subtitle="Sell ledger, dues & stats"
+      subtitle="Sell & dues"
       actions={
         <button
           type="button"
@@ -22,7 +22,7 @@ export default function CustomersPage() {
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-sm font-extrabold">Customers Overview</p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">Tap a user to view their ledger</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Tap for ledger</p>
           </div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Customers</span>
         </div>

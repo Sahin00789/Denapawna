@@ -5,7 +5,7 @@ export default function ObserversPage() {
     <SecondaryPageLayout
       id="view-observers"
       title="My Observers"
-      subtitle="Added users can view your khata in Monitored Khatas"
+      subtitle="Read-only khata access"
       backView="ledger"
       actions={
         <button

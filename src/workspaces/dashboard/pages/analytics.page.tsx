@@ -706,7 +706,7 @@ export default function AnalyticsPage() {
     <SecondaryPageLayout
       id="view-analytics"
       title="Analytics & Reports"
-      subtitle="Overview, parties & period reports"
+      subtitle="Charts & reports"
       backView="ledger"
       actions={
         <button
@@ -1124,7 +1124,7 @@ export default function AnalyticsPage() {
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-500">All Open Dues</h3>
-                  <p className="text-[10px] text-slate-400">Always shows all unpaid balances</p>
+                  <p className="text-[10px] text-slate-400">All unpaid balances</p>
                 </div>
                 <button type="button" onClick={exportDuesCsv} className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer shrink-0">CSV</button>
               </div>
@@ -1276,7 +1276,7 @@ export default function AnalyticsPage() {
                 <h3 className="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-500 break-words">
                   {reportData.breakdownTitle}
                 </h3>
-                <p className="text-[10px] text-slate-400">Tap any row to view its summary above</p>
+                <p className="text-[10px] text-slate-400">Tap row to inspect</p>
               </div>
               <button
                 type="button"
