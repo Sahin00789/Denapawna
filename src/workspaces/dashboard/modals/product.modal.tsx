@@ -145,6 +145,27 @@ export default function ProductModal() {
                 </div>
               </div>
 
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Product Images <span id="prod-img-count" className="text-emerald-600 dark:text-emerald-400"></span></p>
+                    <p className="text-[10px] text-slate-400">Saved in DB • Change any slot</p>
+                  </div>
+                  <button
+                    id="prod-fetch-imgs-btn"
+                    type="button"
+                    data-onclick="fetchProductImagesForModal()"
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white text-[10px] font-bold shrink-0 transition cursor-pointer"
+                  >
+                    Fetch 3
+                  </button>
+                </div>
+                <div id="prod-img-slots" className="grid grid-cols-3 gap-2"></div>
+                <p id="prod-unsplash-attr" className="hidden text-[9px] text-slate-400">
+                  Photos from <a href="https://unsplash.com/?utm_source=denapawna&utm_medium=referral" target="_blank" rel="noopener noreferrer" className="underline hover:text-emerald-600">Unsplash</a> &amp; <a href="https://pixabay.com/" target="_blank" rel="noopener noreferrer" className="underline hover:text-emerald-600">Pixabay</a>.
+                </p>
+              </div>
+
               <div className="pt-1 flex gap-2">
                 <button type="button" data-onclick="closeModal('product-modal')" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Cancel</button>
                 <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Save Product</button>

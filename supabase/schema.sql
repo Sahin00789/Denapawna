@@ -411,8 +411,11 @@ create table if not exists public.store_listings (
   mrp numeric not null default 0,
   qty numeric not null default 0,
   reorder_level numeric not null default 5,
+  images jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.store_listings add column if not exists images jsonb not null default '[]'::jsonb;
 
 alter table public.store_listings enable row level security;
 
@@ -435,3 +438,33 @@ create index if not exists idx_store_listings_pincode
 
 create index if not exists idx_store_listings_product_name
   on public.store_listings (lower(product_name));
+
+-- =====================================================================
+-- 9. Shared Product Image Cache (reduces Unsplash/Pixabay API requests)
+-- =====================================================================
+create table if not exists public.product_image_cache (
+  query_key text primary key,
+  images jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.product_image_cache enable row level security;
+
+drop policy if exists "Public read product image cache" on public.product_image_cache;
+create policy "Public read product image cache"
+  on public.product_image_cache
+  for select
+  using (true);
+
+drop policy if exists "Auth insert product image cache" on public.product_image_cache;
+create policy "Auth insert product image cache"
+  on public.product_image_cache
+  for insert
+  with check (auth.uid() is not null);
+
+drop policy if exists "Auth update product image cache" on public.product_image_cache;
+create policy "Auth update product image cache"
+  on public.product_image_cache
+  for update
+  using (auth.uid() is not null)
+  with check (auth.uid() is not null);

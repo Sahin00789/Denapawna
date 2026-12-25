@@ -71,6 +71,7 @@ export interface ProductRecord {
   hsnCode: string;
   taxRate: number;
   reorderLevel: number;
+  images?: string[]; // optional saved product photo URLs (https)
   qty: number; // derived = sum(active batch remainingQty)
   avgPurchaseRate: number;
   stockValue: number;
@@ -295,6 +296,15 @@ export function normalizeProduct(raw: any, existingProducts: Array<{ sku?: strin
     hsnCode: String(raw?.hsnCode || '').trim(),
     taxRate: Math.max(0, Number(raw?.taxRate) || 0),
     reorderLevel: raw?.reorderLevel !== undefined && raw?.reorderLevel !== '' ? Math.max(0, Number(raw.reorderLevel) || 0) : 5,
+    images: Array.isArray(raw?.images)
+      ? Array.from(
+          new Set<string>(
+            (raw.images as unknown[])
+              .map((u) => String(u || '').trim())
+              .filter((u) => /^https:\/\//i.test(u)),
+          ),
+        ).slice(0, 9)
+      : [],
     qty: legacyQty,
     avgPurchaseRate: purchaseRate,
     stockValue: 0,

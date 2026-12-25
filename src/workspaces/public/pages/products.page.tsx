@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isSupabaseConfigured, supabase } from '../../../lib/supabase';
 import { queryKeys } from '../../../lib/queryKeys';
@@ -7,6 +7,15 @@ import { formatPackSummary, normalizeProduct } from '../../../lib/products';
 import QrScanner from '../../../components/QrScanner';
 
 const STORAGE_KEY = 'denapawna_state_v2';
+const PINCODE_STORAGE_KEY = 'denapawna_search_pincode';
+
+function readSavedPincode(): string {
+  try {
+    return (localStorage.getItem(PINCODE_STORAGE_KEY) || '').replace(/\D/g, '').slice(0, 6);
+  } catch {
+    return '';
+  }
+}
 
 interface PublicListing {
   id: string;
@@ -29,6 +38,7 @@ interface PublicListing {
   mrp: number;
   qty: number;
   reorderLevel: number;
+  images: string[];
 }
 
 type SortKey = 'nearest' | 'price-asc' | 'stock-desc' | 'name-asc';
@@ -102,6 +112,7 @@ function mapStateToListings(rawState: any): PublicListing[] {
         mrp: Number(p.mrp || 0),
         qty: Number(p.qty || 0),
         reorderLevel: Number(p.reorderLevel ?? 5),
+        images: Array.isArray(p.images) ? p.images.filter((u) => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 9) : [],
       };
     });
 }
@@ -137,26 +148,178 @@ function mapRemoteRowToListing(row: any): PublicListing {
     mrp: Number(row.mrp || 0),
     qty: Number(row.qty || 0),
     reorderLevel: Number(row.reorder_level ?? 5),
+    images: Array.isArray(row.images) ? row.images.filter((u: unknown) => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 9) : [],
   };
+}
+
+function ProductImageSlider({
+  images,
+  alt,
+  stockBadge,
+}: {
+  images: string[];
+  alt: string;
+  stockBadge: { cls: string; text: string };
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
+
+  const visible = useMemo(() => images.filter((u) => !failed[u]), [images, failed]);
+  if (visible.length === 0) {
+    return (
+      <div className="flex justify-end">
+        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 whitespace-nowrap ${stockBadge.cls}`}>
+          {stockBadge.text}
+        </span>
+      </div>
+    );
+  }
+
+  const safeIdx = Math.min(activeIdx, visible.length - 1);
+
+  const scrollTo = (idx: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(visible.length - 1, idx));
+    el.scrollTo({ left: clamped * el.clientWidth, behavior: 'smooth' });
+    setActiveIdx(clamped);
+  };
+
+  const handleScroll = () => {
+    const el = trackRef.current;
+    if (!el || el.clientWidth <= 0) return;
+    const next = Math.round(el.scrollLeft / el.clientWidth);
+    if (next !== activeIdx && next >= 0 && next < visible.length) {
+      setActiveIdx(next);
+    }
+  };
+
+  return (
+    <div className="relative group -mx-2.5 -mt-2.5 sm:-mx-3.5 sm:-mt-3.5 overflow-hidden rounded-t-xl sm:rounded-t-2xl bg-slate-100">
+      <div
+        ref={trackRef}
+        onScroll={handleScroll}
+        className="flex w-full aspect-[16/10] sm:aspect-[4/3] overflow-x-auto snap-x snap-mandatory scroll-smooth no-scrollbar"
+      >
+        {visible.map((imgUrl, idx) => (
+          <img
+            key={imgUrl}
+            src={imgUrl}
+            alt={`${alt} ${idx + 1}`}
+            loading="lazy"
+            draggable={false}
+            onError={() => setFailed((prev) => ({ ...prev, [imgUrl]: true }))}
+            className="w-full h-full object-cover shrink-0 snap-center select-none"
+          />
+        ))}
+      </div>
+
+      {/* Stock badge overlay */}
+      <span className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-sm whitespace-nowrap ${stockBadge.cls}`}>
+        {stockBadge.text}
+      </span>
+
+      {/* Slide counter pill */}
+      {visible.length > 1 && (
+        <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-slate-900/65 text-white text-[9px] font-bold tabular-nums">
+          {safeIdx + 1}/{visible.length}
+        </span>
+      )}
+
+      {/* Prev / Next arrows (desktop hover / tap) */}
+      {visible.length > 1 && (
+        <>
+          <button
+            type="button"
+            aria-label="Previous image"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollTo(safeIdx === 0 ? visible.length - 1 : safeIdx - 1);
+            }}
+            className="hidden sm:flex absolute left-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/85 hover:bg-white text-slate-800 shadow items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            aria-label="Next image"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollTo(safeIdx === visible.length - 1 ? 0 : safeIdx + 1);
+            }}
+            className="hidden sm:flex absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/85 hover:bg-white text-slate-800 shadow items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </>
+      )}
+
+      {/* Pagination dots */}
+      {visible.length > 1 && (
+        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-1 rounded-full bg-slate-900/45 backdrop-blur-xs">
+          {visible.map((u, idx) => (
+            <button
+              key={u}
+              type="button"
+              aria-label={`View image ${idx + 1}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                scrollTo(idx);
+              }}
+              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                idx === safeIdx ? 'w-3.5 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/80'
+              }`}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function ProductsPortalPage() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const [query, setQuery] = useState(() => params.get('q') || '');
-  const [pincode, setPincode] = useState(() => (params.get('pincode') || '').replace(/\D/g, '').slice(0, 6));
+  const [pincode, setPincode] = useState(() => {
+    const fromUrl = (params.get('pincode') || '').replace(/\D/g, '').slice(0, 6);
+    return fromUrl || readSavedPincode();
+  });
+
+  useEffect(() => {
+    try {
+      const clean = pincode.replace(/\D/g, '').slice(0, 6);
+      if (clean) localStorage.setItem(PINCODE_STORAGE_KEY, clean);
+      else localStorage.removeItem(PINCODE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors (private mode / quota)
+    }
+  }, [pincode]);
+
   const [category, setCategory] = useState('All');
   const [storeFilter, setStoreFilter] = useState(() => params.get('store') || 'All');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'company' | 'local'>('all');
   const [packagingFilter, setPackagingFilter] = useState<'all' | 'loose' | 'packaged'>('all');
   const [inStockOnly, setInStockOnly] = useState(true);
   const [sortBy, setSortBy] = useState<SortKey>('nearest');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  const activeFilterCount =
+    (storeFilter !== 'All' ? 1 : 0) +
+    (sourceFilter !== 'all' ? 1 : 0) +
+    (packagingFilter !== 'all' ? 1 : 0) +
+    (!inStockOnly ? 1 : 0) +
+    (sortBy !== 'nearest' ? 1 : 0);
 
   // React Query cache is invalidated automatically by Supabase Realtime on public.store_listings changes.
   const { data, isPending: loading } = useQuery({
     queryKey: queryKeys.publicListings,
     queryFn: async (): Promise<{ items: PublicListing[]; source: 'multi' | 'local'; error: boolean }> => {
-      // Prefer public normalized `public.store_listings` (never fetch private khata_states unauthenticated).
       if (isSupabaseConfigured() && supabase) {
         try {
           const { data: rows, error } = await supabase
@@ -172,7 +335,6 @@ export default function ProductsPortalPage() {
           return { items: mapStateToListings(readLocalState()), source: 'local', error: true };
         }
       }
-      // Fallback strictly to same-device localStorage cache (offline/local mode).
       return { items: mapStateToListings(readLocalState()), source: 'local', error: false };
     },
   });
@@ -223,49 +385,55 @@ export default function ProductsPortalPage() {
     return list;
   }, [listings, query, pincode, category, storeFilter, sourceFilter, packagingFilter, inStockOnly, sortBy]);
 
+  const resetFilters = () => {
+    setStoreFilter('All');
+    setSourceFilter('all');
+    setPackagingFilter('all');
+    setInStockOnly(true);
+    setSortBy('nearest');
+  };
+
   return (
-    <section className="flex-1 bg-slate-50 px-4 py-6 sm:px-6 sm:py-8">
-      <div className="mx-auto max-w-6xl space-y-5">
-        {/* HERO */}
-        <div className="rounded-3xl bg-gradient-to-r from-emerald-600 to-teal-600 p-5 sm:p-7 text-white shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold">
-                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                  <circle cx="12" cy="11" r="3" />
-                </svg>
-                Nearby Store &amp; Price Finder
-              </p>
-              <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight">
-                Find products in stock near you
-              </h1>
-              <p className="mt-1 text-xs sm:text-sm text-emerald-100">
-                Search by product name, company, barcode, or pincode to see live stock and selling prices. No sign-in required.
-              </p>
-            </div>
-            <span className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold shrink-0">
-              {source === 'multi' ? 'Live' : 'Local preview'}
+    <section className="flex-1 bg-slate-50 px-3 py-3 sm:px-6 sm:py-6">
+      <div className="mx-auto max-w-6xl space-y-2.5 sm:space-y-4">
+        {/* COMPACT SEARCH HEADER */}
+        <div className="rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 p-3 sm:p-5 text-white shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-base sm:text-2xl font-extrabold tracking-tight leading-tight">
+              Find Products Nearby
+            </h1>
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold shrink-0">
+              <span className={`w-1.5 h-1.5 rounded-full ${source === 'multi' ? 'bg-emerald-200' : 'bg-amber-300'}`} />
+              {source === 'multi' ? 'Live' : 'Local'}
             </span>
           </div>
 
-          {/* SEARCH + PINCODE BAR */}
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-2.5">
-            <div className="flex items-stretch gap-2 rounded-2xl bg-white p-1.5 text-slate-900 shadow-sm">
+          <div className="grid grid-cols-[1fr_112px] sm:grid-cols-[1fr_160px] gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1 rounded-xl bg-white p-1 text-slate-900 shadow-sm min-w-0">
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search product, company, SKU, or barcode..."
+                placeholder="Product, brand or barcode"
                 aria-label="Search products"
-                className="flex-1 min-w-0 px-3 py-2 text-sm font-medium bg-transparent focus:outline-none placeholder:text-slate-400"
+                className="flex-1 min-w-0 px-2 py-1.5 text-xs sm:text-sm font-medium bg-transparent focus:outline-none placeholder:text-slate-400"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                  className="px-1.5 text-slate-400 hover:text-slate-700 text-base leading-none cursor-pointer shrink-0"
+                >
+                  &times;
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
                 title="Scan barcode"
                 aria-label="Scan barcode"
-                className="px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
@@ -273,8 +441,9 @@ export default function ProductsPortalPage() {
                 </svg>
               </button>
             </div>
-            <div className="flex items-center rounded-2xl bg-white p-1.5 text-slate-900 shadow-sm">
-              <svg className="h-4 w-4 text-emerald-600 ml-2 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+
+            <div className="flex items-center rounded-xl bg-white p-1 text-slate-900 shadow-sm min-w-0">
+              <svg className="h-3.5 w-3.5 text-emerald-600 ml-1 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                 <circle cx="12" cy="11" r="3" />
               </svg>
@@ -286,14 +455,14 @@ export default function ProductsPortalPage() {
                 onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="Pincode"
                 aria-label="Filter by pincode"
-                className="flex-1 min-w-0 px-2.5 py-2 text-sm font-mono font-bold bg-transparent focus:outline-none placeholder:font-sans placeholder:font-medium placeholder:text-slate-400"
+                className="flex-1 min-w-0 px-1.5 py-1.5 text-xs sm:text-sm font-mono font-bold bg-transparent focus:outline-none placeholder:font-sans placeholder:font-medium placeholder:text-slate-400"
               />
               {pincode && (
                 <button
                   type="button"
                   onClick={() => setPincode('')}
                   aria-label="Clear pincode"
-                  className="px-2 text-slate-400 hover:text-slate-700 text-base leading-none cursor-pointer"
+                  className="px-1 text-slate-400 hover:text-slate-700 text-sm leading-none cursor-pointer shrink-0"
                 >
                   &times;
                 </button>
@@ -302,9 +471,9 @@ export default function ProductsPortalPage() {
           </div>
         </div>
 
-        {/* FILTERS */}
-        <div className="space-y-2.5">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        {/* CATEGORY STRIP + FILTER TOGGLE */}
+        <div className="flex items-center gap-1.5">
+          <div className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 min-w-0">
             {categories.map((cat) => {
               const active = category === cat;
               return (
@@ -312,7 +481,7 @@ export default function ProductsPortalPage() {
                   key={cat}
                   type="button"
                   onClick={() => setCategory(cat)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-bold shrink-0 transition cursor-pointer ${
                     active
                       ? 'bg-emerald-600 text-white shadow-sm'
                       : 'bg-white border border-slate-200 text-slate-600 hover:border-emerald-300'
@@ -323,14 +492,36 @@ export default function ProductsPortalPage() {
               );
             })}
           </div>
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((o) => !o)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 border transition cursor-pointer ${
+              filtersOpen || activeFilterCount > 0
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                : 'bg-white border-slate-200 text-slate-600'
+            }`}
+          >
+            <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3 5h18M6 12h12M10 19h4" />
+            </svg>
+            <span>Filter</span>
+            {activeFilterCount > 0 && (
+              <span className="w-4 h-4 rounded-full bg-emerald-600 text-white text-[9px] flex items-center justify-center">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+        {/* COLLAPSIBLE FILTERS */}
+        {filtersOpen && (
+          <div className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
             {stores.length > 2 && (
               <select
                 value={storeFilter}
                 onChange={(e) => setStoreFilter(e.target.value)}
                 aria-label="Filter by store"
-                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
               >
                 {stores.map((s) => (
                   <option key={s} value={s}>{s === 'All' ? 'All Stores' : s}</option>
@@ -338,159 +529,187 @@ export default function ProductsPortalPage() {
               </select>
             )}
             <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              aria-label="Sort results"
+              className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
+            >
+              <option value="nearest">Nearest</option>
+              <option value="price-asc">Low Price</option>
+              <option value="stock-desc">High Stock</option>
+              <option value="name-asc">A–Z</option>
+            </select>
+            <select
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value as 'all' | 'company' | 'local')}
               aria-label="Filter by source"
-              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
             >
-              <option value="all">Company &amp; Local</option>
-              <option value="company">Company Only</option>
-              <option value="local">Local Only</option>
+              <option value="all">All Brands</option>
+              <option value="company">Company</option>
+              <option value="local">Local</option>
             </select>
             <select
               value={packagingFilter}
               onChange={(e) => setPackagingFilter(e.target.value as 'all' | 'loose' | 'packaged')}
               aria-label="Filter by packaging"
-              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
             >
-              <option value="all">Loose &amp; Packaged</option>
-              <option value="loose">Loose Only</option>
-              <option value="packaged">Packaged Only</option>
+              <option value="all">All Packs</option>
+              <option value="loose">Loose</option>
+              <option value="packaged">Packaged</option>
             </select>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              aria-label="Sort results"
-              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            >
-              <option value="nearest">Nearest &amp; Best Price</option>
-              <option value="price-asc">Price: Low to High</option>
-              <option value="stock-desc">Highest Stock</option>
-              <option value="name-asc">Name A–Z</option>
-            </select>
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={inStockOnly}
                 onChange={(e) => setInStockOnly(e.target.checked)}
                 className="w-3.5 h-3.5 rounded accent-emerald-600"
               />
-              In stock only
+              In stock
             </label>
-            <span className="ml-auto text-[11px] font-bold text-slate-500">
-              {filtered.length} {filtered.length === 1 ? 'listing' : 'listings'}
-            </span>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
           </div>
+        )}
+
+        {/* RESULT COUNT */}
+        <div className="flex items-center justify-between px-0.5 text-[11px] font-semibold text-slate-500">
+          <span>
+            {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
+            {pincode.length >= 3 ? ` near ${pincode}` : ''}
+          </span>
+          {!inStockOnly && (
+            <span className="text-amber-600 font-bold">Showing out-of-stock</span>
+          )}
         </div>
 
         {/* RESULTS */}
         {loading ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm">
-            <div className="relative mx-auto mb-3 h-10 w-10 flex items-center justify-center">
-              <div className="absolute inset-0 rounded-xl border-2 border-emerald-200 border-t-emerald-600 animate-spin" />
-              <img src="/icons/icon-192.png" alt="" className="h-7 w-7 rounded-lg object-contain" />
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 shadow-sm">
+            <div className="relative mx-auto mb-2 h-8 w-8 flex items-center justify-center">
+              <div className="absolute inset-0 rounded-lg border-2 border-emerald-200 border-t-emerald-600 animate-spin" />
+              <img src="/icons/icon-192.png" alt="" className="h-5 w-5 rounded object-contain" />
             </div>
-            Loading store inventory...
+            Loading stock...
           </div>
         ) : networkError && filtered.length === 0 ? (
-          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-8 text-center space-y-2">
-            <p className="text-sm font-extrabold text-rose-800">Could not load store inventory</p>
-            <p className="text-xs text-rose-700 max-w-md mx-auto">
-              Check your connection and try again.
-            </p>
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center space-y-2">
+            <p className="text-sm font-extrabold text-rose-800">Could not load stock</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="mt-1 inline-flex items-center px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
+              className="inline-flex items-center px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
             >
               Retry
             </button>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
-            <p className="text-sm font-extrabold text-slate-700">No matching products found</p>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              {pincode
-                ? `No stores matched pincode "${pincode}" with these filters. Try clearing the pincode or unchecking "In stock only".`
-                : 'Add products in your Dashboard Stock section and make sure your Business Profile is set up with a pincode.'}
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-center space-y-1.5">
+            <p className="text-sm font-extrabold text-slate-700">No items found</p>
+            <p className="text-xs text-slate-500">
+              {pincode ? `Try clearing pincode ${pincode} or adjusting filters.` : 'Try another search or filter.'}
             </p>
+            {(pincode || query || category !== 'All' || activeFilterCount > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setPincode('');
+                  setCategory('All');
+                  resetFilters();
+                }}
+                className="mt-1 inline-flex items-center px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+              >
+                Clear all
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
             {filtered.map(({ item: l, pinScore }) => {
               const inStock = l.qty > 0;
               const isLow = inStock && l.qty <= l.reorderLevel;
               const stockBadge = !inStock
-                ? { cls: 'bg-rose-100 text-rose-700', text: 'Out of Stock' }
+                ? { cls: 'bg-rose-100 text-rose-700', text: 'Out' }
                 : isLow
-                  ? { cls: 'bg-amber-100 text-amber-700', text: `Low Stock • ${l.qty} ${l.unit}` }
-                  : { cls: 'bg-emerald-100 text-emerald-700', text: `In Stock • ${l.qty} ${l.unit}` };
+                  ? { cls: 'bg-amber-100 text-amber-700', text: `${l.qty} left` }
+                  : { cls: 'bg-emerald-100 text-emerald-700', text: `${l.qty} ${l.unit}` };
+              const locationText = [l.storeCity, l.storeAddress].filter(Boolean).join(', ');
+              const hasImages = l.images.length > 0;
               return (
                 <article
                   key={l.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex flex-col justify-between gap-3 hover:border-emerald-300 transition"
+                  className="rounded-xl sm:rounded-2xl border border-slate-200 bg-white p-2.5 sm:p-3.5 shadow-sm flex flex-col gap-2 hover:border-emerald-300 transition overflow-hidden"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">{l.category}</span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700">{l.packSummary}</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${l.sourceType === 'company' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700'}`}>
-                          {l.sourceType === 'company' ? (l.manufacturer || 'Company') : 'Local'}
-                        </span>
-                      </div>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${stockBadge.cls}`}>
+                  {/* E-commerce Swipeable Image Slider */}
+                  {hasImages && (
+                    <ProductImageSlider images={l.images} alt={l.productName} stockBadge={stockBadge} />
+                  )}
+
+                  {/* Top: Product Name + Stock Badge (shown inline only when no image) */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-extrabold text-slate-900 leading-snug break-words">
+                        {l.productName}
+                      </h2>
+                      <p className="text-[11px] text-slate-500 mt-0.5 break-words">
+                        {l.packSummary}
+                        {l.sourceType === 'company' && l.manufacturer ? ` • ${l.manufacturer}` : ''}
+                      </p>
+                    </div>
+                    {!hasImages && (
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 whitespace-nowrap ${stockBadge.cls}`}>
                         {stockBadge.text}
                       </span>
-                    </div>
-
-                    <div>
-                      <h2 className="text-base font-extrabold text-slate-900 leading-snug">{l.productName}</h2>
-                      {(l.sku || l.barcode) && (
-                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 break-words">
-                          {l.sku}{l.barcode ? ` • ${l.barcode}` : ''}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-xl font-extrabold text-emerald-700">{formatINR(l.sellingRate)}</span>
-                      <span className="text-xs font-semibold text-slate-400">/{l.unit}</span>
-                      {l.mrp > l.sellingRate && (
-                        <span className="text-xs font-semibold text-slate-400 line-through">MRP {formatINR(l.mrp)}</span>
-                      )}
-                    </div>
+                    )}
                   </div>
 
-                  {/* STORE LOCATION */}
-                  <div className="rounded-xl bg-slate-50 border border-slate-100 p-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-slate-800 break-words">{l.storeName}</p>
-                        <p className="text-[11px] text-slate-500 break-words">
-                          {[l.storeAddress, l.storeCity].filter(Boolean).join(', ') || 'Location not set'}
-                        </p>
+                  {/* Price row */}
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-base sm:text-lg font-extrabold text-emerald-700">{formatINR(l.sellingRate)}</span>
+                    <span className="text-[11px] font-semibold text-slate-400">/{l.unit}</span>
+                    {l.mrp > l.sellingRate && (
+                      <span className="text-[11px] font-semibold text-slate-400 line-through">{formatINR(l.mrp)}</span>
+                    )}
+                  </div>
+
+                  {/* Compact Store row + Call/Map */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-[11px] font-extrabold text-slate-800 break-words">{l.storeName}</p>
+                        {l.storePincode && (
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold shrink-0 ${
+                            pinScore === 2
+                              ? 'bg-emerald-600 text-white'
+                              : pinScore === 1
+                                ? 'bg-teal-100 text-teal-800'
+                                : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {pinScore === 2 ? `✓ ${l.storePincode}` : l.storePincode}
+                          </span>
+                        )}
                       </div>
-                      {l.storePincode && (
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0 ${
-                          pinScore === 2
-                            ? 'bg-emerald-600 text-white'
-                            : pinScore === 1
-                              ? 'bg-teal-100 text-teal-800'
-                              : 'bg-slate-200 text-slate-700'
-                        }`}>
-                          {pinScore === 2 ? `✓ ${l.storePincode}` : pinScore === 1 ? `Near ${l.storePincode}` : l.storePincode}
-                        </span>
+                      {locationText && (
+                        <p className="text-[10px] text-slate-500 break-words">{locationText}</p>
                       )}
                     </div>
                     {(l.storePhone || l.storeMapUrl) && (
-                      <div className="flex gap-2">
+                      <div className="flex items-center gap-1 shrink-0">
                         {l.storePhone && (
                           <a
                             href={`tel:${String(l.storePhone || '').replace(/[^\d+\-\s()]/g, '')}`}
-                            className="flex-1 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-emerald-700 text-center transition"
+                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[10px] font-bold text-emerald-700 transition"
                           >
-                            Call Store
+                            Call
                           </a>
                         )}
                         {l.storeMapUrl && (
@@ -498,9 +717,9 @@ export default function ProductsPortalPage() {
                             href={l.storeMapUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold text-center transition"
+                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition"
                           >
-                            Directions
+                            Map
                           </a>
                         )}
                       </div>
@@ -516,8 +735,8 @@ export default function ProductsPortalPage() {
       {scannerOpen && (
         <QrScanner
           mode="barcode"
-          title="Scan Product Barcode"
-          subtitle="Scan a product label to find nearby stores with stock"
+          title="Scan Barcode"
+          subtitle="Find stores with this product"
           ariaLabel="Scan product barcode"
           onClose={() => setScannerOpen(false)}
           onScan={(raw) => {

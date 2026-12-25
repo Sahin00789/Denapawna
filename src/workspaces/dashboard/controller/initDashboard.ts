@@ -7,6 +7,7 @@ import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatB
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
 import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
+import { downloadUserStickerPng } from '../../../lib/userSticker';
 import { BARCODE_OPEN_EVENT, BARCODE_SCANNED_EVENT } from '../modals/barcode-scanner.modal';
 import {
   addProductBatch,
@@ -21,6 +22,12 @@ import {
   type ProductRecord,
   type SourceType,
 } from '../../../lib/products';
+import {
+  fetchProductImages,
+  isUnsplashConfigured,
+  sanitizeImageUrl,
+  type UnsplashProductImage,
+} from '../../../lib/unsplash';
 
 export function initDashboard(): { getState: () => any; cleanup: () => void } | undefined {
   if ((window as any).__denapawnaInitialized) return;
@@ -451,8 +458,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   // NAV
   const SECONDARY_VIEWS = new Set(['observers', 'business', 'stock', 'analytics', 'monitored', 'profile', 'customers', 'suppliers']);
   function switchView(view) {
-    if (!state.hasBusiness && (view === 'stock' || view === 'customers')) {
-      showToast(`Set up a business to unlock ${view === 'stock' ? 'Stock & Inventory' : 'Customers'}`);
+    if (!state.hasBusiness && (view === 'stock' || view === 'analytics' || view === 'customers')) {
+      const label = view === 'stock' ? 'Stock & Inventory' : view === 'analytics' ? 'Analytics & Reports' : 'Customers';
+      showToast(`Set up a business to unlock ${label}`);
       openBusinessWizard();
       return;
     }
@@ -511,7 +519,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     openModal('business-wizard-modal');
   }
   function showBusinessWizardStep(step) { document.getElementById('bw-step-1').classList.toggle('hidden', step !== 1); document.getElementById('bw-step-2').classList.toggle('hidden', step !== 2); }
-  function setNoBusinessMode() { state.hasBusiness = false; if (ledgerTab === 'out') ledgerTab = 'in'; saveState(); closeModal('business-wizard-modal'); if (currentView === 'stock' || currentView === 'customers') switchView('ledger'); else renderAll(); showToast('Personal mode active. Sell & Stock locked.'); }
+  function setNoBusinessMode() { state.hasBusiness = false; if (ledgerTab === 'out') ledgerTab = 'in'; saveState(); closeModal('business-wizard-modal'); if (currentView === 'stock' || currentView === 'analytics' || currentView === 'customers') switchView('ledger'); else renderAll(); showToast('Personal mode active. Sell, Stock, Analytics & Customers locked.'); }
   function completeBusinessWizard(e) {
     e.preventDefault();
     state.business.name = (document.getElementById('bw-name') as HTMLInputElement).value.trim();
@@ -533,7 +541,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     saveState();
     closeModal('business-wizard-modal');
     renderAll();
-    showToast('Business saved! Sell, Stock & Store Finder updated.');
+    showToast('Business saved! Sell, Stock, Analytics & Customers unlocked.');
   }
   function openTaxSetupModal() {
     closeDrawer();
@@ -833,16 +841,24 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       btn.classList.toggle('dark:bg-emerald-900/30', active);
       btn.classList.toggle('dark:text-emerald-300', active);
     });
-    toggleHiddenAll('drawer-stock-lock', 'data-drawer-stock-lock', state.hasBusiness);
-    document.querySelectorAll('[data-view="stock"]').forEach((el) => {
-      const btn = el as HTMLButtonElement;
-      btn.disabled = !state.hasBusiness;
-      btn.setAttribute('aria-disabled', String(!state.hasBusiness));
-      btn.classList.toggle('opacity-50', !state.hasBusiness);
-      btn.classList.toggle('cursor-not-allowed', !state.hasBusiness);
-      btn.classList.toggle('hover:bg-slate-100', state.hasBusiness);
-      btn.classList.toggle('dark:hover:bg-slate-800', state.hasBusiness);
-      btn.title = state.hasBusiness ? '' : 'Set up a business profile to unlock Stock & Inventory';
+    const syncBizLockedBtn = (view: string, label: string, lockAttr: string, lockId?: string) => {
+      toggleHiddenAll(lockId || '', lockAttr, state.hasBusiness);
+      document.querySelectorAll(`button.drawer-btn[data-view="${view}"]`).forEach((el) => {
+        const btn = el as HTMLButtonElement;
+        btn.disabled = !state.hasBusiness;
+        btn.setAttribute('aria-disabled', String(!state.hasBusiness));
+        btn.classList.toggle('opacity-50', !state.hasBusiness);
+        btn.classList.toggle('cursor-not-allowed', !state.hasBusiness);
+        btn.classList.toggle('hover:bg-slate-100', state.hasBusiness);
+        btn.classList.toggle('dark:hover:bg-slate-800', state.hasBusiness);
+        btn.title = state.hasBusiness ? '' : `Set up a business profile to unlock ${label}`;
+      });
+    };
+    syncBizLockedBtn('stock', 'Stock & Inventory', 'data-drawer-stock-lock', 'drawer-stock-lock');
+    syncBizLockedBtn('analytics', 'Analytics & Reports', 'data-drawer-analytics-lock');
+    syncBizLockedBtn('customers', 'Customers', 'data-drawer-customers-lock');
+    document.querySelectorAll('[data-customers-count]').forEach((el) => {
+      (el as HTMLElement).classList.toggle('hidden', !state.hasBusiness);
     });
     toggleHiddenAll('sidenav-out-lock', 'data-sidenav-out-lock', state.hasBusiness);
     const outLock = document.getElementById('out-tab-lock'); if (outLock) outLock.classList.toggle('hidden', state.hasBusiness);
@@ -2461,18 +2477,23 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const activeBatches = (p.batches || []).filter(b => b.status === 'active' && Number(b.remainingQty) > 0.0005).length;
       const isLow = Number(p.qty) <= Number(p.reorderLevel ?? 5);
       const srcLabel = p.sourceType === 'company' ? p.manufacturer : 'Local';
+      const imgs = Array.isArray(p.images) ? p.images.filter((u) => /^https:\/\//i.test(String(u || ''))) : [];
+      const primaryImg = imgs[0] || '';
       return `
         <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3 flex flex-col justify-between">
           <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(p.category)}</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300">${escapeHtml(formatPackSummary(p))}</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcLabel)}</span>
-                ${isLow ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/50 text-rose-600">Low Stock</span>` : ''}
+            <div class="flex items-start gap-2.5 min-w-0">
+              ${primaryImg ? `<div class="relative w-12 h-12 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0"><img src="${escapeHtml(primaryImg)}" alt="${escapeHtml(p.name)}" loading="lazy" class="w-full h-full object-cover" />${imgs.length > 1 ? `<span class="absolute bottom-0.5 right-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-bold">+${imgs.length - 1}</span>` : ''}</div>` : ''}
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(p.category)}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300">${escapeHtml(formatPackSummary(p))}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcLabel)}</span>
+                  ${isLow ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/50 text-rose-600">Low Stock</span>` : ''}
+                </div>
+                <h3 class="text-sm font-extrabold mt-1.5 break-words">${escapeHtml(p.name)}</h3>
+                <p class="text-[10px] font-mono text-slate-400 break-words">${escapeHtml(p.sku)}${p.barcode ? ` • ${escapeHtml(p.barcode)}` : ''}${activeBatches > 0 ? ` • ${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'}` : ''}</p>
               </div>
-              <h3 class="text-sm font-extrabold mt-1.5 break-words">${escapeHtml(p.name)}</h3>
-              <p class="text-[10px] font-mono text-slate-400 break-words">${escapeHtml(p.sku)}${p.barcode ? ` • ${escapeHtml(p.barcode)}` : ''}${activeBatches > 0 ? ` • ${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'}` : ''}</p>
             </div>
             <button type="button" onclick="openProductModal(${jsArg(p.id)})" title="Edit product" aria-label="Edit product" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition cursor-pointer"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
           </div>
@@ -2569,6 +2590,161 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       showToast(`No product matches "${code}"`);
     }
   }
+  let modalProductImages: string[] = [];
+  let modalUnsplashCandidates: UnsplashProductImage[] = [];
+  let modalImagePage = 1;
+  let modalImageQuery = '';
+  let modalFetchingImages = false;
+  let modalChangingSlot = -1;
+
+  function renderProductModalImages() {
+    const countEl = document.getElementById('prod-img-count');
+    const filledCount = modalProductImages.filter(Boolean).length;
+    if (countEl) {
+      countEl.textContent = filledCount > 0 ? `(${filledCount}/3)` : '';
+    }
+    const slotsEl = document.getElementById('prod-img-slots');
+    if (slotsEl) {
+      slotsEl.innerHTML = [0, 1, 2].map((slot) => {
+        const url = modalProductImages[slot] || '';
+        const busy = modalChangingSlot === slot;
+        return `
+          <div class="space-y-1">
+            <div class="relative aspect-square rounded-xl overflow-hidden border ${url ? 'border-emerald-400 dark:border-emerald-600' : 'border-dashed border-slate-300 dark:border-slate-600'} bg-slate-200/70 dark:bg-slate-700/60 flex items-center justify-center">
+              ${url
+                ? `<img src="${escapeHtml(url)}" alt="Image ${slot + 1}" class="w-full h-full object-cover" /><button type="button" onclick="removeProductImage(${slot})" aria-label="Remove image ${slot + 1}" class="absolute top-1 right-1 w-4 h-4 rounded-full bg-slate-900/80 text-white text-[10px] leading-none flex items-center justify-center cursor-pointer">&times;</button>`
+                : `<span class="text-[10px] font-bold text-slate-400">${busy ? '...' : `Photo ${slot + 1}`}</span>`}
+            </div>
+            <button type="button" ${busy ? 'disabled' : ''} onclick="changeProductImageSlot(${slot})" class="w-full py-1 rounded-lg bg-white hover:bg-emerald-50 dark:bg-slate-900 dark:hover:bg-emerald-950/40 border border-slate-200 dark:border-slate-600 text-[10px] font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer disabled:opacity-50">${busy ? '...' : 'Change'}</button>
+          </div>
+        `;
+      }).join('');
+    }
+    const attrEl = document.getElementById('prod-unsplash-attr');
+    if (attrEl) attrEl.classList.toggle('hidden', filledCount === 0 && modalUnsplashCandidates.length === 0);
+  }
+
+  function getModalImageQuery(): string {
+    const name = String((document.getElementById('prod-name') as HTMLInputElement | null)?.value || '').trim();
+    const brand = String((document.getElementById('prod-manufacturer') as HTMLInputElement | null)?.value || '').trim();
+    return name ? (brand ? `${brand} ${name}` : name) : '';
+  }
+
+  async function ensureModalImagePool(forceNextPage = false): Promise<UnsplashProductImage[]> {
+    const q = getModalImageQuery();
+    if (!q) {
+      showToast('Enter product name first', 'error');
+      document.getElementById('prod-name')?.focus();
+      return [];
+    }
+    if (!isUnsplashConfigured()) {
+      showToast('Add VITE_UNSPLASH_ACCESS_KEY or VITE_PIXABAY_API_KEY to .env', 'error');
+      return [];
+    }
+    if (q.toLowerCase() !== modalImageQuery.toLowerCase()) {
+      modalImageQuery = q;
+      modalImagePage = 1;
+      modalUnsplashCandidates = [];
+    }
+    if (forceNextPage) modalImagePage += 1;
+    const pool = await fetchProductImages(q, 9, {
+      page: modalImagePage,
+      existing: forceNextPage ? modalUnsplashCandidates : [],
+    });
+    modalUnsplashCandidates = pool;
+    return pool;
+  }
+
+  function pickNextUnusedImage(pool: UnsplashProductImage[], slot: number): string {
+    if (pool.length === 0) return '';
+    const current = modalProductImages[slot] || '';
+    const usedByOthers = new Set(modalProductImages.filter((u, i) => i !== slot && Boolean(u)));
+    const curIdx = current ? pool.findIndex((p) => p.url === current) : -1;
+    for (let offset = 1; offset <= pool.length; offset++) {
+      const candidate = pool[(curIdx + offset) % pool.length];
+      if (candidate && !usedByOthers.has(candidate.url) && candidate.url !== current) {
+        return candidate.url;
+      }
+    }
+    return '';
+  }
+
+  async function changeProductImageSlot(slot: number) {
+    if (modalChangingSlot !== -1 || slot < 0 || slot > 2) return;
+    modalChangingSlot = slot;
+    renderProductModalImages();
+    try {
+      const q = getModalImageQuery();
+      if (!q) {
+        showToast('Enter product name first', 'error');
+        document.getElementById('prod-name')?.focus();
+        return;
+      }
+      // 1) Try cached/DB pool first (0 external API calls).
+      let pool = modalUnsplashCandidates;
+      if (pool.length === 0 || q.toLowerCase() !== modalImageQuery.toLowerCase()) {
+        pool = await ensureModalImagePool(false);
+      }
+      let nextUrl = pickNextUnusedImage(pool, slot);
+      // 2) Only fetch next API page if all cached images are already used (and cache back to DB!).
+      if (!nextUrl) {
+        pool = await ensureModalImagePool(true);
+        nextUrl = pickNextUnusedImage(pool, slot);
+      }
+      if (!nextUrl) {
+        showToast('No more unique images found');
+        return;
+      }
+      const next = [modalProductImages[0] || '', modalProductImages[1] || '', modalProductImages[2] || ''];
+      next[slot] = nextUrl;
+      modalProductImages = next;
+    } catch (err: any) {
+      showToast(err?.message || 'Could not change image', 'error');
+    } finally {
+      modalChangingSlot = -1;
+      renderProductModalImages();
+    }
+  }
+
+  function removeProductImage(slot: number) {
+    const next = [modalProductImages[0] || '', modalProductImages[1] || '', modalProductImages[2] || ''];
+    next[slot] = '';
+    modalProductImages = next;
+    renderProductModalImages();
+  }
+
+  async function fetchProductImagesForModal() {
+    if (modalFetchingImages) return;
+    const btn = document.getElementById('prod-fetch-imgs-btn') as HTMLButtonElement | null;
+    modalFetchingImages = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+    try {
+      const photos = await ensureModalImagePool(false);
+      if (photos.length === 0) {
+        showToast('No images found for this product');
+        return;
+      }
+      const next = [modalProductImages[0] || '', modalProductImages[1] || '', modalProductImages[2] || ''];
+      const used = new Set(next.filter(Boolean));
+      for (let i = 0; i < 3; i++) {
+        if (next[i]) continue;
+        const pick = photos.find((p) => !used.has(p.url));
+        if (pick) {
+          next[i] = pick.url;
+          used.add(pick.url);
+        }
+      }
+      modalProductImages = next;
+      showToast(`Loaded ${next.filter(Boolean).length}/3 photos (cached in DB)`);
+      renderProductModalImages();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not fetch images', 'error');
+    } finally {
+      modalFetchingImages = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Fetch 3'; }
+    }
+  }
+
   function openProductModal(editId = '') {
     syncManufacturerDatalist();
     const catOptions = state.categories.length ? state.categories : ['General'];
@@ -2601,6 +2777,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       setVal('prod-reorder', String(p.reorderLevel ?? 5));
       setProductSourceType(p.sourceType);
       setProductPackagingType(p.packagingType);
+      modalProductImages = Array.isArray(p.images) ? p.images.map(sanitizeImageUrl).filter(Boolean).slice(0, 3) : [];
+      modalUnsplashCandidates = [];
+      modalImagePage = 1;
+      modalImageQuery = '';
+      modalChangingSlot = -1;
+      renderProductModalImages();
       wrap?.classList.add('hidden');
       priceInput.required = false;
       qtyInput.required = false;
@@ -2623,6 +2805,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       setVal('prod-expiry', '');
       setProductSourceType('local');
       setProductPackagingType('loose');
+      modalProductImages = [];
+      modalUnsplashCandidates = [];
+      modalImagePage = 1;
+      modalImageQuery = '';
+      modalChangingSlot = -1;
+      renderProductModalImages();
       wrap?.classList.remove('hidden');
       priceInput.required = true;
       qtyInput.required = true;
@@ -2672,6 +2860,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         p.hsnCode = hsnCode;
         p.taxRate = taxRate;
         p.reorderLevel = reorderLevel;
+        p.images = modalProductImages.filter(Boolean);
         p.updatedAt = new Date().toISOString();
         recomputeProductAggregates(p);
       }
@@ -2702,6 +2891,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         hsnCode,
         taxRate,
         reorderLevel,
+        images: modalProductImages.filter(Boolean),
         purchaseRate,
         sellingRate,
         qty: 0,
@@ -3192,6 +3382,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <div class="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
               <button type="button" onclick="copyUserQrLink()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer">Copy Link</button>
               <button type="button" onclick="shareUserQrLink()" class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer">Share</button>
+              <button type="button" onclick="downloadUserQrSticker()" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold transition cursor-pointer">Download 4×6 Sticker</button>
               <button type="button" onclick="openUserQrScanner('profile')" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition cursor-pointer">Scan User QR</button>
             </div>
           </div>
@@ -3270,6 +3461,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       }
     }
     await copyUserQrLink();
+  }
+  async function downloadUserQrSticker() {
+    const email = String(state.user?.email || '').trim().toLowerCase();
+    const link = getUserQrUrl(email);
+    if (!link) { showToast('Sign in to generate your QR sticker', 'error'); return; }
+    try {
+      await downloadUserStickerPng({
+        name: state.user?.name || nameFromEmail(email),
+        email,
+        url: link,
+      });
+      showToast('4×6 sticker downloaded');
+    } catch (err) {
+      console.warn('User QR sticker download failed:', err);
+      showToast('Could not download sticker. Try again.', 'error');
+    }
   }
   function clearScannedUser() {
     scannedUserResult = null;
@@ -4353,7 +4560,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, copyUserQrLink, shareUserQrLink, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, copyUserQrLink, shareUserQrLink, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

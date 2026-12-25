@@ -435,6 +435,7 @@ export async function updateApprovalStatusInCloud(id: string, status: ApprovalSt
 
 const STORE_LISTINGS_TABLE = 'store_listings';
 let storeListingsTableMissing = false;
+let storeListingsHasImagesColumn = true;
 
 export async function fetchStoreListingsFromCloud(): Promise<any[]> {
   if (!supabase || storeListingsTableMissing) return [];
@@ -490,15 +491,28 @@ export async function syncStoreListingsToCloud(state: any): Promise<boolean> {
       mrp: Math.max(0, Number(p.mrp || 0)),
       qty: Math.max(0, Number(p.qty || 0)),
       reorder_level: Math.max(0, Number(p.reorderLevel ?? 5)),
+      ...(storeListingsHasImagesColumn
+        ? {
+            images: Array.isArray(p.images)
+              ? p.images.filter((u: unknown) => typeof u === 'string' && /^https:\/\//i.test(u)).slice(0, 9)
+              : [],
+          }
+        : {}),
     }));
 
-    const fingerprint = fastHash(`${userId}|${JSON.stringify(payloadRows)}`);
+    const fingerprint = fastHash(`${userId}|${storeListingsHasImagesColumn ? 'img' : 'noimg'}|${JSON.stringify(payloadRows)}`);
     if (fingerprint === lastStoreListingsFingerprint) return false;
 
     if (payloadRows.length > 0) {
       const now = new Date().toISOString();
       const rows = payloadRows.map((r) => ({ ...r, updated_at: now }));
-      const { error } = await supabase.from(STORE_LISTINGS_TABLE).upsert(rows, { onConflict: 'id' });
+      let { error } = await supabase.from(STORE_LISTINGS_TABLE).upsert(rows, { onConflict: 'id' });
+      if (error && storeListingsHasImagesColumn && /images/i.test(String(error.message || ''))) {
+        storeListingsHasImagesColumn = false;
+        const strippedRows = rows.map(({ images: _img, ...rest }) => rest);
+        const retry = await supabase.from(STORE_LISTINGS_TABLE).upsert(strippedRows, { onConflict: 'id' });
+        error = retry.error;
+      }
       if (error) {
         if (isMissingTableError(error)) {
           storeListingsTableMissing = true;
