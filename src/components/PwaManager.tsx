@@ -38,7 +38,6 @@ export default function PwaManager() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState<boolean>(() => isStandaloneMode());
   const [dismissed, setDismissed] = useState<boolean>(() => wasRecentlyDismissed());
-  const [showIosHint, setShowIosHint] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const wasOfflineRef = useRef(false);
   const swCleanupRef = useRef<(() => void) | null>(null);
@@ -103,17 +102,12 @@ export default function PwaManager() {
 
   useEffect(() => {
     if (installed) return;
-    if (isIosSafari() && !dismissed) {
-      setShowIosHint(true);
-    }
     const onBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setShowIosHint(false);
     };
     const onAppInstalled = () => {
       setDeferredPrompt(null);
-      setShowIosHint(false);
       setInstalled(true);
       toast.success('Denapawna installed!');
     };
@@ -122,7 +116,6 @@ export default function PwaManager() {
       if (e.matches) {
         setInstalled(true);
         setDeferredPrompt(null);
-        setShowIosHint(false);
       }
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
@@ -133,22 +126,25 @@ export default function PwaManager() {
       window.removeEventListener('appinstalled', onAppInstalled);
       displayModeMq.removeEventListener?.('change', onDisplayModeChange);
     };
-  }, [installed, dismissed]);
+  }, [installed]);
 
   const triggerInstall = useCallback(async () => {
     if (!deferredPrompt) {
       if (isIosSafari()) {
-        setShowIosHint(true);
         setDismissed(false);
       }
       return;
     }
+    const promptEvent = deferredPrompt;
+    setDeferredPrompt(null); // BeforeInstallPromptEvent is single-use
     try {
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
       if (outcome === 'accepted') {
-        setDeferredPrompt(null);
         setInstalled(true);
+      } else {
+        setDismissed(true);
+        try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch {}
       }
     } catch (err) {
       console.warn('Install prompt failed:', err);
@@ -176,12 +172,12 @@ export default function PwaManager() {
 
   const dismissInstallBanner = () => {
     setDismissed(true);
-    setShowIosHint(false);
     try {
       localStorage.setItem(DISMISS_KEY, String(Date.now()));
     } catch {}
   };
 
+  const showIosHint = !installed && !dismissed && !deferredPrompt && isIosSafari();
   const showInstallBanner = !installed && !dismissed && (Boolean(deferredPrompt) || showIosHint);
 
   return (
