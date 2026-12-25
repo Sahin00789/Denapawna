@@ -12,7 +12,7 @@ export default function LedgerPage() {
                   </div>
                   <div
                     id="ledger-month-list"
-                    className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1 max-h-[54px] sm:max-h-[72px] overflow-y-auto pr-0.5"
+                    className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
                   ></div>
                 </div>
 
@@ -58,7 +58,7 @@ export default function LedgerPage() {
                   </div>
                   <div
                     id="ledger-date-list"
-                    className="grid grid-cols-7 sm:grid-cols-10 md:grid-cols-12 gap-0.5 sm:gap-1 max-h-[62px] sm:max-h-[82px] overflow-y-auto pr-0.5"
+                    className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
                   ></div>
                 </div>
 
