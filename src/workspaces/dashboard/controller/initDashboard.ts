@@ -546,6 +546,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     showToast('Business saved! Sell, Stock, Analytics & Customers unlocked.');
   }
   function openTaxSetupModal() {
+    if (!state.hasBusiness) {
+      showToast('Set up a business to configure Tax & GST');
+      openBusinessWizard();
+      return;
+    }
     closeDrawer();
     const t = state.tax;
     (document.getElementById('tax-enabled') as HTMLInputElement).checked = !!t.enabled;
@@ -564,6 +569,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
   function saveTaxSetup(e) {
     e.preventDefault();
+    if (!state.hasBusiness) {
+      closeModal('tax-setup-modal');
+      showToast('Set up a business to configure Tax & GST');
+      return;
+    }
     const rawRate = parseFloat((document.getElementById('tax-rate') as HTMLInputElement).value);
     const rate = Number.isFinite(rawRate) ? Math.max(0, Math.min(100, rawRate)) : 0;
     state.tax = {
@@ -3232,7 +3242,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         </div>
       </div>
 
-      <!-- TAX DETAILS CARD -->
+      ${state.hasBusiness ? `<!-- TAX DETAILS CARD -->
       <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -3271,7 +3281,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <p class="text-sm font-mono font-bold mt-0.5 break-words">${escapeHtml(t.number || '—')}</p>
           </div>
         </div>
-      </div>`;
+      </div>` : ''}`;
   }
   function getCurrentDeviceId(): string {
     try {
