@@ -19,7 +19,7 @@ export default function SecondaryPageLayout({
 }: SecondaryPageLayoutProps) {
   return (
     <section id={id} data-secondary-view="" className="view-section hidden">
-      <header className="sticky top-0 z-30 h-[57px] bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-30 min-h-[48px] sm:h-[57px] py-1 sm:py-0 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2 sm:px-4 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -32,16 +32,16 @@ export default function SecondaryPageLayout({
             </svg>
           </button>
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-extrabold tracking-tight truncate leading-tight">{title}</h2>
+            <h2 className="text-sm sm:text-base font-extrabold tracking-tight break-words leading-tight">{title}</h2>
             {subtitle && (
-              <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate leading-tight">{subtitle}</p>
+              <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 break-words leading-tight">{subtitle}</p>
             )}
           </div>
         </div>
         {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
       </header>
 
-      <div className="p-3 sm:p-4 space-y-4 w-full">{children}</div>
+      <div className="p-2 sm:p-4 space-y-2 sm:space-y-4 w-full">{children}</div>
     </section>
   );
 }

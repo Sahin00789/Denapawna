@@ -207,9 +207,15 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
   };
 }
 
-function generateMultiBillId(seed: string): string {
-  const alnum = seed.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  return `DP-${alnum.slice(-8).padStart(8, '0')}`;
+function generateMultiBillId(seed?: string): string {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    return `DP-${hex}`;
+  }
+  const alnum = String(seed || Date.now().toString(36)).replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  return `DP-${alnum.slice(-10).padStart(10, '0')}`;
 }
 
 export function createMultiBillSnapshot(
@@ -265,7 +271,9 @@ export function createMultiBillSnapshot(
 
     const particulars = items.length > 0
       ? items.map((it) => `${it.itemName}${it.qty ? ` × ${it.qty}` : ''}`).join(', ')
-      : (tx?.isDueSettlement ? 'Due Settlement' : (type === 'in' ? 'Payment Received' : 'Payment Given'));
+      : (tx?.isDueSettlement
+          ? (tx?.settlementKind === 'collect' ? 'Due Collected' : tx?.settlementKind === 'pay' ? 'Due Paid' : 'Due Settlement')
+          : (type === 'in' ? 'Purchase' : 'Sell'));
 
     return {
       txId: tx?.id ? String(tx.id) : '',
@@ -283,7 +291,7 @@ export function createMultiBillSnapshot(
   const round2 = (n: number) => Math.round(n * 100) / 100;
   totalIn = round2(totalIn);
   totalOut = round2(totalOut);
-  const netBalance = round2(totalIn - totalOut);
+  const netBalance = round2(totalOut - totalIn);
   const isMixed = totalIn > 0 && totalOut > 0;
   const dates = lines.map((l) => l.date).filter(Boolean).sort();
   const dateFrom = dates[0] || createdAt.slice(0, 10);

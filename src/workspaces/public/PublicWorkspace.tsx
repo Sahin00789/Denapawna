@@ -18,7 +18,6 @@ const navLinks = [
 
 function resolvePublicPage(pathname: string) {
   if (pathname.startsWith('/products') || pathname.startsWith('/stores')) return 'products';
-  if (pathname === '/bill') return 'bill';
   if (pathname === '/about') return 'about';
   if (pathname === '/terms') return 'terms';
   if (pathname === '/privacy') return 'privacy';

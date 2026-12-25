@@ -5,7 +5,7 @@ export default function SuppliersPage() {
     <SecondaryPageLayout
       id="view-suppliers"
       title="Suppliers"
-      subtitle="Input (purchase) ledger, dues & stats"
+      subtitle="Purchase ledger, dues & stats"
       actions={
         <button
           type="button"
@@ -13,12 +13,12 @@ export default function SuppliersPage() {
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0"
         >
           <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
-          <span>Add Supplier</span>
+          <span>Add</span>
         </button>
       }
     >
       {/* SUMMARY STATS */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+      <div className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2.5 sm:space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-sm font-extrabold">Suppliers Overview</p>
@@ -26,18 +26,18 @@ export default function SuppliersPage() {
           </div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Suppliers</span>
         </div>
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+          <div className="p-2 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Users</p>
-            <p id="suppliers-kpi-users" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">0</p>
+            <p id="suppliers-kpi-users" className="text-xs sm:text-base font-extrabold mt-0.5 break-words">0</p>
           </div>
-          <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+          <div className="p-2 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Entries</p>
-            <p id="suppliers-kpi-entries" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">0</p>
+            <p id="suppliers-kpi-entries" className="text-xs sm:text-base font-extrabold mt-0.5 break-words">0</p>
           </div>
-          <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchases (In)</p>
-            <p id="suppliers-kpi-total" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">₹0</p>
+          <div className="p-2 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchase</p>
+            <p id="suppliers-kpi-total" className="text-xs sm:text-base font-extrabold mt-0.5 break-words">₹0</p>
           </div>
         </div>
       </div>

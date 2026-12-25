@@ -7,7 +7,7 @@ export default function MultiBillModal() {
           <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between shrink-0">
             <div className="min-w-0">
               <h3 className="text-base font-bold leading-tight">Create Combined Bill</h3>
-              <p id="mb-party-subtitle" className="text-[11px] text-emerald-100 mt-0.5 truncate">Select transactions across any dates</p>
+              <p id="mb-party-subtitle" className="text-[11px] text-emerald-100 mt-0.5 break-words">Select transactions across any dates</p>
             </div>
             <button type="button" data-onclick="closeModal('multi-bill-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none transition cursor-pointer shrink-0">&times;</button>
           </div>

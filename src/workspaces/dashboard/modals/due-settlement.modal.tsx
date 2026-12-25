@@ -12,7 +12,7 @@ export default function DueSettlementModal() {
             <button type="button" data-onclick="closeModal('due-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none transition cursor-pointer">&times;</button>
           </div>
           <form data-onsubmit="submitDueSettlement(event)" className="p-5 space-y-3.5 overflow-y-auto">
-            <input id="due-kind" type="hidden" value="buyers" />
+            <input id="due-kind" type="hidden" value="customers" />
             <input id="due-key" type="hidden" defaultValue="" />
             <input id="due-party-name" type="hidden" defaultValue="" />
             <input id="due-party-email" type="hidden" defaultValue="" />

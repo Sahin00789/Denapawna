@@ -7,10 +7,10 @@ export function PartyModal() {
             <span id="party-modal-avatar" className="w-10 h-10 rounded-2xl bg-white/20 border border-white/25 flex items-center justify-center text-base font-extrabold shrink-0">S</span>
             <div className="min-w-0">
               <div className="flex items-center gap-2 min-w-0">
-                <h3 id="party-modal-title" className="text-base font-extrabold leading-tight truncate">Party</h3>
+                <h3 id="party-modal-title" className="text-base font-extrabold leading-tight break-words">Party</h3>
                 <span id="party-modal-badge" className="px-2 py-0.5 rounded-full bg-white/20 text-[9px] font-extrabold uppercase tracking-wider shrink-0">Supplier</span>
               </div>
-              <p id="party-modal-subtitle" className="text-[11px] text-white/85 truncate mt-0.5">—</p>
+              <p id="party-modal-subtitle" className="text-[11px] text-white/85 break-words mt-0.5">—</p>
             </div>
           </div>
           <button type="button" data-onclick="closePartyLedger()" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-xl leading-none transition cursor-pointer shrink-0">&times;</button>
@@ -22,7 +22,7 @@ export function PartyModal() {
           <button type="button" data-onclick="closePartyLedger()" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Close</button>
           <button id="party-modal-tx-btn" type="button" data-onclick="openTxFromPartyModal()" className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm inline-flex items-center justify-center gap-1.5 transition cursor-pointer">
             <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
-            <span id="party-modal-tx-label">Add Purchase</span>
+            <span id="party-modal-tx-label">Purchase</span>
           </button>
         </div>
       </div>
@@ -57,7 +57,7 @@ export function AddPartyModal() {
           </div>
           <div className="pt-1 flex gap-2">
             <button type="button" data-onclick="closeModal('add-party-modal')" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Cancel</button>
-            <button id="add-party-submit" type="submit" className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Save Supplier</button>
+            <button id="add-party-submit" type="submit" className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Save</button>
           </div>
         </form>
       </div>

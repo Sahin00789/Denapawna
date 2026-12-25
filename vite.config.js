@@ -10,7 +10,7 @@ export default defineConfig({
     VitePWA({
       registerType: "prompt",
       injectRegister: null,
-      includeAssets: ["logo-banner.webp", "logo-banner.png", "logo.webp", "logo.png", "favicon.svg", "icons/apple-touch-icon.png"],
+      includeAssets: ["logo-banner.webp", "logo.webp", "favicon.svg", "icons/apple-touch-icon.png"],
       manifest: {
         id: "/auth",
         name: "Denapawna - Digital Khata",
@@ -53,4 +53,17 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react-vendor", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: "supabase", test: /node_modules[\\/]@supabase[\\/]/ },
+            { name: "motion", test: /node_modules[\\/]framer-motion[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
 });

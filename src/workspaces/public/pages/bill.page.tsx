@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { fetchKhataStateFromCloud, isSupabaseConfigured } from '../../../lib/supabase';
+import { fetchPublicBillFromCloud, isSupabaseConfigured } from '../../../lib/supabase';
 import {
   findBillRecordById,
   formatBillDateRange,
@@ -56,6 +56,7 @@ export default function BillPage({ billId }: { billId: string }) {
   const [state, setState] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<'cloud' | 'local'>('local');
+  const [networkError, setNetworkError] = useState(false);
   const [lookup, setLookup] = useState(normalizeBillLookup(billId));
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanError, setScanError] = useState('');
@@ -66,12 +67,19 @@ export default function BillPage({ billId }: { billId: string }) {
     (async () => {
       let loaded: any = null;
       let from: 'cloud' | 'local' = 'local';
-      if (isSupabaseConfigured()) {
+      if (isSupabaseConfigured() && billId) {
         try {
-          loaded = await fetchKhataStateFromCloud();
-          if (loaded) from = 'cloud';
+          const remote = await fetchPublicBillFromCloud(billId);
+          if (remote?.bill && remote?.billSig) {
+            loaded = {
+              bills: [{ id: remote.billId, billId: remote.billId, bill: remote.bill, billSig: remote.billSig }],
+              transactions: [],
+            };
+            from = 'cloud';
+          }
         } catch (err) {
           console.warn('Could not load cloud bill:', err);
+          if (!cancelled) setNetworkError(true);
         }
       }
       if (!loaded) loaded = readLocalState();
@@ -81,7 +89,7 @@ export default function BillPage({ billId }: { billId: string }) {
       setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [billId]);
 
   const found = !loading && billId ? findBillRecordById(state, billId) : null;
   const bill = found?.bill;
@@ -198,10 +206,25 @@ export default function BillPage({ billId }: { billId: string }) {
 
         {status === 'not-found' && (
           <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-sm space-y-2">
-            <h1 className="text-base font-extrabold text-rose-800">Bill not found</h1>
+            <h1 className="text-base font-extrabold text-rose-800">
+              {networkError ? 'Verification server unreachable' : 'Bill not found'}
+            </h1>
             <p className="text-sm text-rose-700 leading-6">
-              No bill matches <span className="font-mono font-bold">{normalizeBillLookup(billId)}</span>. Check the ID or QR link, and make sure the bill has been synced by the business.
+              {networkError ? (
+                <>Could not reach the server to verify <span className="font-mono font-bold">{normalizeBillLookup(billId)}</span>. Check your connection and try again.</>
+              ) : (
+                <>No bill matches <span className="font-mono font-bold">{normalizeBillLookup(billId)}</span>. Check the ID or QR link, and make sure the bill has been synced by the business.</>
+              )}
             </p>
+            {networkError && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-2 inline-flex items-center px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
 
@@ -255,7 +278,7 @@ export default function BillPage({ billId }: { billId: string }) {
                 ].map(([label, value]) => (
                   <div key={label} className="rounded-xl bg-white/80 border border-slate-200/70 px-3 py-2 min-w-0">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</p>
-                    <p className="text-xs font-extrabold text-slate-900 truncate" title={String(value)}>{value}</p>
+                    <p className="text-xs font-extrabold text-slate-900 break-words" title={String(value)}>{value}</p>
                   </div>
                 ))}
               </div>

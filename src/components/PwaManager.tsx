@@ -41,6 +41,7 @@ export default function PwaManager() {
   const [showIosHint, setShowIosHint] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const wasOfflineRef = useRef(false);
+  const swCleanupRef = useRef<(() => void) | null>(null);
 
   const {
     offlineReady: [offlineReady, setOfflineReady],
@@ -48,6 +49,7 @@ export default function PwaManager() {
     updateServiceWorker,
   } = useRegisterSW({
     onRegisteredSW(_swUrl, registration) {
+      swCleanupRef.current?.();
       if (!registration) return;
       const checkUpdate = () => {
         if (navigator.onLine) registration.update().catch(() => {});
@@ -57,23 +59,20 @@ export default function PwaManager() {
         if (document.visibilityState === 'visible') checkUpdate();
       };
       document.addEventListener('visibilitychange', onVisibility);
-      registration.addEventListener('updatefound', () => {
-        // Keep listener harmless for debugging / lifecycle visibility
-      });
-      // Clean up timers only on full unload
-      window.addEventListener(
-        'beforeunload',
-        () => {
-          window.clearInterval(interval);
-          document.removeEventListener('visibilitychange', onVisibility);
-        },
-        { once: true }
-      );
+      swCleanupRef.current = () => {
+        window.clearInterval(interval);
+        document.removeEventListener('visibilitychange', onVisibility);
+      };
     },
     onRegisterError(err) {
       console.warn('Service worker registration failed:', err);
     },
   });
+
+  useEffect(() => () => {
+    swCleanupRef.current?.();
+    swCleanupRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (offlineReady) {
@@ -166,8 +165,9 @@ export default function PwaManager() {
       });
     };
     syncButtons();
+    const root = document.getElementById('root') || document.body;
     const observer = new MutationObserver(syncButtons);
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(root, { childList: true });
     return () => {
       observer.disconnect();
       delete (window as any).installPwaApp;
@@ -237,9 +237,9 @@ export default function PwaManager() {
             className="w-10 h-10 rounded-xl shrink-0 object-contain"
           />
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-extrabold text-slate-900 leading-tight truncate">Install Denapawna</p>
+            <p className="text-xs font-extrabold text-slate-900 leading-tight break-words">Install Denapawna</p>
             {deferredPrompt ? (
-              <p className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate">Quick access &amp; offline support</p>
+              <p className="text-[11px] text-slate-500 leading-tight mt-0.5 break-words">Quick access &amp; offline support</p>
             ) : (
               <p className="text-[11px] text-slate-500 leading-tight mt-0.5">Tap Share, then &ldquo;Add to Home Screen&rdquo;</p>
             )}

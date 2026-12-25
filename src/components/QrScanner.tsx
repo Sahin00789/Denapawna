@@ -54,6 +54,7 @@ export default function QrScanner({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const scanningRef = useRef(false);
+  const sessionIdRef = useRef(0);
   const onScanRef = useRef(onScan);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -79,6 +80,7 @@ export default function QrScanner({
   const startCamera = useCallback(
     async (mode: 'environment' | 'user') => {
       stopCamera();
+      const sessionId = ++sessionIdRef.current;
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Camera unavailable');
@@ -87,6 +89,10 @@ export default function QrScanner({
           video: { facingMode: { ideal: mode }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false,
         });
+        if (sessionId !== sessionIdRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         streamRef.current = stream;
         const video = videoRef.current;
         if (!video) {
@@ -95,11 +101,18 @@ export default function QrScanner({
         }
         video.srcObject = stream;
         await video.play();
+        if (sessionId !== sessionIdRef.current) {
+          stopCamera();
+          return;
+        }
         setReady(true);
         setError('');
         scanningRef.current = true;
 
         const detector = wantsBarcode ? await createBarcodeDetector() : null;
+        if (sessionId !== sessionIdRef.current || !scanningRef.current) {
+          return;
+        }
         let busyDetect = false;
 
         const finishScan = (rawValue: string) => {
@@ -112,35 +125,40 @@ export default function QrScanner({
         };
 
         const tick = () => {
-          if (!scanningRef.current) return;
+          if (!scanningRef.current || sessionId !== sessionIdRef.current) return;
           const v = videoRef.current;
           const canvas = canvasRef.current;
-          if (v && canvas && v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          if (v && v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
             const vw = v.videoWidth;
             const vh = v.videoHeight;
             if (vw && vh) {
-              if (detector && !busyDetect) {
-                busyDetect = true;
-                detector.detect(v).then((codes: any[]) => {
-                  const hit = Array.isArray(codes) ? codes.find((c) => c?.rawValue) : null;
-                  if (hit?.rawValue && scanningRef.current) finishScan(hit.rawValue);
-                }).catch(() => {}).finally(() => { busyDetect = false; });
-              }
-              const scale = Math.min(1, 640 / Math.max(vw, vh));
-              canvas.width = Math.round(vw * scale);
-              canvas.height = Math.round(vh * scale);
-              const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              if (ctx) {
-                ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-                try {
-                  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                  const code = jsQR(image.data, image.width, image.height);
-                  if (code?.data) {
-                    finishScan(code.data);
-                    return;
+              if (detector) {
+                if (!busyDetect) {
+                  busyDetect = true;
+                  detector.detect(v).then((codes: any[]) => {
+                    const hit = Array.isArray(codes) ? codes.find((c) => c?.rawValue) : null;
+                    if (hit?.rawValue && scanningRef.current && sessionId === sessionIdRef.current) {
+                      finishScan(hit.rawValue);
+                    }
+                  }).catch(() => {}).finally(() => { busyDetect = false; });
+                }
+              } else if (canvas) {
+                const scale = Math.min(1, 640 / Math.max(vw, vh));
+                canvas.width = Math.round(vw * scale);
+                canvas.height = Math.round(vh * scale);
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                if (ctx) {
+                  ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+                  try {
+                    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    const code = jsQR(image.data, image.width, image.height);
+                    if (code?.data) {
+                      finishScan(code.data);
+                      return;
+                    }
+                  } catch {
+                    // Ignore transient frame read errors.
                   }
-                } catch {
-                  // Ignore transient frame read errors.
                 }
               }
             }

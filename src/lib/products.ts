@@ -93,7 +93,10 @@ export interface BatchAllocation {
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n: number) => Math.round((Number(n) || 0) * 1000) / 1000;
 const makeId = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-const todayISO = () => new Date().toISOString().slice(0, 10);
+const todayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 export function slugifyPart(value: unknown): string {
   return String(value ?? '')
@@ -147,9 +150,14 @@ export function generateProductSku(
   return `PRD-${base}-${Date.now().toString(36).toUpperCase().slice(-4)}`;
 }
 
-export function generateBatchCode(date: string, existingBatches: Array<{ batchCode?: string }> = []): string {
+export function generateBatchCode(
+  date: string,
+  existingBatches: Array<{ batchCode?: string }> = [],
+  label = 'B',
+): string {
   const compact = String(date || todayISO()).replace(/[^0-9]/g, '').slice(0, 8) || todayISO().replace(/-/g, '');
-  const prefix = `B-${compact}-`;
+  const cleanLabel = String(label || 'B').replace(/[^a-zA-Z0-9]/g, '').toUpperCase() || 'B';
+  const prefix = `${cleanLabel}-${compact}-`;
   const used = new Set(existingBatches.map((b) => String(b?.batchCode || '').trim().toUpperCase()));
   for (let i = 1; i <= 999; i++) {
     const code = `${prefix}${String(i).padStart(2, '0')}`;
@@ -360,6 +368,7 @@ export function addProductBatch(
     mrp?: number;
     qty: number;
     notes?: string;
+    skipLog?: boolean;
   },
 ): ProductBatch {
   if (!Array.isArray(p.batches)) p.batches = [];
@@ -369,6 +378,11 @@ export function addProductBatch(
   const sellingRate = input.sellingRate !== undefined && Number(input.sellingRate) >= 0
     ? round2(Number(input.sellingRate))
     : round2(Number(p.sellingRate || purchaseRate || 0));
+  const latestExistingDate = p.batches.reduce((max, b) => {
+    const d = String(b.purchaseDate || '');
+    return d > max ? d : max;
+  }, '');
+  const isLatest = !latestExistingDate || purchaseDate >= latestExistingDate;
   const batch: ProductBatch = {
     id: makeId('bat'),
     productId: p.id,
@@ -388,31 +402,36 @@ export function addProductBatch(
     createdAt: new Date().toISOString(),
   };
   p.batches.unshift(batch);
-  const prevPurchaseRate = round2(Number(p.purchaseRate || 0));
-  const prevSellingRate = round2(Number(p.sellingRate || 0));
-  if (purchaseRate > 0) p.purchaseRate = purchaseRate;
-  if (input.mrp && input.mrp > 0) p.mrp = round2(input.mrp);
-  const sellingChanged = input.sellingRate !== undefined && input.sellingRate > 0 && sellingRate !== prevSellingRate;
-  const purchaseChanged = purchaseRate > 0 && purchaseRate !== prevPurchaseRate;
-  if (sellingChanged) {
-    p.sellingRate = sellingRate;
-    p.price = sellingRate;
+  if (isLatest) {
+    const prevPurchaseRate = round2(Number(p.purchaseRate || 0));
+    const prevSellingRate = round2(Number(p.sellingRate || 0));
+    if (purchaseRate > 0) p.purchaseRate = purchaseRate;
+    if (input.mrp && input.mrp > 0) p.mrp = round2(input.mrp);
+    const sellingChanged = input.sellingRate !== undefined && Number(input.sellingRate) >= 0 && sellingRate !== prevSellingRate && (sellingRate > 0 || prevSellingRate === 0);
+    const purchaseChanged = purchaseRate > 0 && purchaseRate !== prevPurchaseRate;
+    if (sellingChanged) {
+      p.sellingRate = sellingRate;
+      p.price = sellingRate;
+    }
+    if (!input.skipLog && (sellingChanged || purchaseChanged)) {
+      p.rateHistory = Array.isArray(p.rateHistory) ? p.rateHistory : [];
+      p.rateHistory.unshift({ price: p.sellingRate, purchaseRate: p.purchaseRate, date: purchaseDate });
+      p.rateHistory.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    }
   }
-  if (sellingChanged || purchaseChanged) {
-    p.rateHistory = Array.isArray(p.rateHistory) ? p.rateHistory : [];
-    p.rateHistory.unshift({ price: p.sellingRate, purchaseRate: p.purchaseRate, date: purchaseDate });
+  if (!input.skipLog) {
+    p.stockHistory = Array.isArray(p.stockHistory) ? p.stockHistory : [];
+    p.stockHistory.unshift({
+      type: 'in',
+      qty,
+      unitRate: purchaseRate,
+      batchId: batch.id,
+      batchCode: batch.batchCode,
+      txId: input.sourceTxId,
+      date: purchaseDate,
+      note: input.notes || `Purchase${input.supplierName ? ` • ${input.supplierName}` : ''} • ${batch.batchCode} @ ₹${purchaseRate}`,
+    });
   }
-  p.stockHistory = Array.isArray(p.stockHistory) ? p.stockHistory : [];
-  p.stockHistory.unshift({
-    type: 'in',
-    qty,
-    unitRate: purchaseRate,
-    batchId: batch.id,
-    batchCode: batch.batchCode,
-    txId: input.sourceTxId,
-    date: purchaseDate,
-    note: input.notes || `Purchase${input.supplierName ? ` • ${input.supplierName}` : ''} • ${batch.batchCode} @ ₹${purchaseRate}`,
-  });
   p.updatedAt = new Date().toISOString();
   recomputeProductAggregates(p);
   return batch;
@@ -438,7 +457,7 @@ export function sortBatchesForSale(batches: ProductBatch[]): ProductBatch[] {
 export function applyBatchSale(
   p: ProductRecord,
   qty: number,
-  opts: { date: string; party?: string; txId?: string; sellingRate?: number; batchId?: string },
+  opts: { date: string; party?: string; txId?: string; sellingRate?: number; batchId?: string; skipLog?: boolean },
 ): { allocations: BatchAllocation[]; cogs: number; profit: number; shortfall: number } {
   const wanted = Math.max(0, round3(Number(qty) || 0));
   let left = wanted;
@@ -446,7 +465,7 @@ export function applyBatchSale(
   let cogs = 0;
 
   const ordered = opts.batchId
-    ? [...(p.batches || []).filter((b) => b.id === opts.batchId && b.remainingQty > 0.0005), ...sortBatchesForSale((p.batches || []).filter((b) => b.id !== opts.batchId))]
+    ? [...(p.batches || []).filter((b) => b.id === opts.batchId && b.status === 'active' && b.remainingQty > 0.0005), ...sortBatchesForSale((p.batches || []).filter((b) => b.id !== opts.batchId))]
     : sortBatchesForSale(p.batches || []);
 
   p.stockHistory = Array.isArray(p.stockHistory) ? p.stockHistory : [];
@@ -467,20 +486,22 @@ export function applyBatchSale(
     });
     cogs += take * b.purchaseRate;
     left = round3(left - take);
-    p.stockHistory.unshift({
-      type: 'out',
-      qty: take,
-      unitRate: saleRate,
-      batchId: b.id,
-      batchCode: b.batchCode,
-      txId: opts.txId,
-      date: opts.date,
-      note: `Sale${opts.party ? ` • ${opts.party}` : ''} • ${b.batchCode}`,
-    });
+    if (!opts.skipLog) {
+      p.stockHistory.unshift({
+        type: 'out',
+        qty: take,
+        unitRate: saleRate,
+        batchId: b.id,
+        batchCode: b.batchCode,
+        txId: opts.txId,
+        date: opts.date,
+        note: `Sell${opts.party ? ` • ${opts.party}` : ''} • ${b.batchCode}`,
+      });
+    }
   }
 
-  // If stock wasn't enough (legacy zero-stock sale), still log shortfall without hiding it.
-  if (left > 0.0005) {
+  // If stock wasn't enough (legacy zero-stock sale), log shortfall without inflating profit.
+  if (left > 0.0005 && !opts.skipLog) {
     const saleRate = round2(opts.sellingRate ?? p.sellingRate ?? 0);
     p.stockHistory.unshift({
       type: 'out',
@@ -488,17 +509,18 @@ export function applyBatchSale(
       unitRate: saleRate,
       txId: opts.txId,
       date: opts.date,
-      note: `Sale${opts.party ? ` • ${opts.party}` : ''} (unbatched shortfall)`,
+      note: `Sell${opts.party ? ` • ${opts.party}` : ''} (unbatched shortfall)`,
     });
   }
 
-  const soldRevenue = wanted * round2(opts.sellingRate ?? p.sellingRate ?? 0);
+  const allocatedQty = round3(Math.max(0, wanted - left));
+  const allocatedRevenue = allocatedQty * round2(opts.sellingRate ?? p.sellingRate ?? 0);
   p.updatedAt = new Date().toISOString();
   recomputeProductAggregates(p);
   return {
     allocations,
     cogs: round2(cogs),
-    profit: round2(soldRevenue - cogs),
+    profit: round2(allocatedRevenue - cogs),
     shortfall: left,
   };
 }

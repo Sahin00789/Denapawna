@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { fetchKhataStateFromCloud, isSupabaseConfigured, supabase } from '../../../lib/supabase';
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { isSupabaseConfigured, supabase } from '../../../lib/supabase';
+import { queryKeys } from '../../../lib/queryKeys';
 import { formatINR } from '../../../lib/bills';
 import { formatPackSummary, normalizeProduct } from '../../../lib/products';
 import QrScanner from '../../../components/QrScanner';
@@ -140,10 +142,6 @@ function mapRemoteRowToListing(row: any): PublicListing {
 
 export default function ProductsPortalPage() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
-  const [listings, setListings] = useState<PublicListing[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [source, setSource] = useState<'multi' | 'cloud' | 'local'>('local');
-
   const [query, setQuery] = useState(() => params.get('q') || '');
   const [pincode, setPincode] = useState(() => (params.get('pincode') || '').replace(/\D/g, '').slice(0, 6));
   const [category, setCategory] = useState('All');
@@ -154,49 +152,33 @@ export default function ProductsPortalPage() {
   const [sortBy, setSortBy] = useState<SortKey>('nearest');
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      // 1. Prefer multi-store normalized `public.store_listings` table if available
+  // React Query cache is invalidated automatically by Supabase Realtime on public.store_listings changes.
+  const { data, isPending: loading } = useQuery({
+    queryKey: queryKeys.publicListings,
+    queryFn: async (): Promise<{ items: PublicListing[]; source: 'multi' | 'local'; error: boolean }> => {
+      // Prefer public normalized `public.store_listings` (never fetch private khata_states unauthenticated).
       if (isSupabaseConfigured() && supabase) {
         try {
-          const { data, error } = await supabase
+          const { data: rows, error } = await supabase
             .from('store_listings')
             .select('*')
             .eq('public_listed', true)
             .limit(500);
-          if (!error && Array.isArray(data) && data.length > 0) {
-            if (!cancelled) {
-              setListings(data.map(mapRemoteRowToListing));
-              setSource('multi');
-              setLoading(false);
-            }
-            return;
+          if (!error && Array.isArray(rows)) {
+            return { items: rows.map(mapRemoteRowToListing), source: 'multi', error: false };
           }
+          return { items: mapStateToListings(readLocalState()), source: 'local', error: Boolean(error) };
         } catch {
-          // Fall back to khata_states / localStorage seamlessly.
+          return { items: mapStateToListings(readLocalState()), source: 'local', error: true };
         }
       }
-
-      // 2. Fallback: existing `khata_states` cloud row or localStorage
-      let loaded: any = null;
-      let nextSource: 'cloud' | 'local' = 'local';
-      if (isSupabaseConfigured()) {
-        try {
-          loaded = await fetchKhataStateFromCloud();
-          if (loaded) nextSource = 'cloud';
-        } catch {
-          // Fall through to local cache.
-        }
-      }
-      if (!loaded) loaded = readLocalState();
-      if (cancelled) return;
-      setListings(mapStateToListings(loaded));
-      setSource(nextSource);
-      setLoading(false);
-    })();
-    return () => { cancelled = true; };
-  }, []);
+      // Fallback strictly to same-device localStorage cache (offline/local mode).
+      return { items: mapStateToListings(readLocalState()), source: 'local', error: false };
+    },
+  });
+  const listings = useMemo(() => data?.items ?? [], [data]);
+  const source = data?.source ?? 'local';
+  const networkError = data?.error ?? false;
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -263,7 +245,7 @@ export default function ProductsPortalPage() {
               </p>
             </div>
             <span className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold shrink-0">
-              {source === 'multi' ? 'Multi-store live' : source === 'cloud' ? 'Denapawna Cloud' : 'Local preview'}
+              {source === 'multi' ? 'Live' : 'Local preview'}
             </span>
           </div>
 
@@ -410,6 +392,20 @@ export default function ProductsPortalPage() {
             </div>
             Loading store inventory...
           </div>
+        ) : networkError && filtered.length === 0 ? (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-8 text-center space-y-2">
+            <p className="text-sm font-extrabold text-rose-800">Could not load store inventory</p>
+            <p className="text-xs text-rose-700 max-w-md mx-auto">
+              Check your connection and try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-1 inline-flex items-center px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
             <p className="text-sm font-extrabold text-slate-700">No matching products found</p>
@@ -451,7 +447,7 @@ export default function ProductsPortalPage() {
                     <div>
                       <h2 className="text-base font-extrabold text-slate-900 leading-snug">{l.productName}</h2>
                       {(l.sku || l.barcode) && (
-                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 truncate">
+                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 break-words">
                           {l.sku}{l.barcode ? ` • ${l.barcode}` : ''}
                         </p>
                       )}
@@ -470,8 +466,8 @@ export default function ProductsPortalPage() {
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-slate-800 truncate">{l.storeName}</p>
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-xs font-extrabold text-slate-800 break-words">{l.storeName}</p>
+                        <p className="text-[11px] text-slate-500 break-words">
                           {[l.storeAddress, l.storeCity].filter(Boolean).join(', ') || 'Location not set'}
                         </p>
                       </div>
@@ -491,7 +487,7 @@ export default function ProductsPortalPage() {
                       <div className="flex gap-2">
                         {l.storePhone && (
                           <a
-                            href={`tel:${l.storePhone}`}
+                            href={`tel:${String(l.storePhone || '').replace(/[^\d+\-\s()]/g, '')}`}
                             className="flex-1 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-emerald-700 text-center transition"
                           >
                             Call Store

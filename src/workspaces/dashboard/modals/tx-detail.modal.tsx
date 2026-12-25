@@ -7,7 +7,7 @@ export default function TxDetailModal() {
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <div>
                 <h3 id="txd-party" className="text-base font-extrabold leading-tight">Party</h3>
-                <p id="txd-type-badge" className="text-[11px] font-semibold text-emerald-600">Input</p>
+                <p className="text-[11px] font-semibold flex items-center gap-1.5 flex-wrap"><span id="txd-type-badge" className="text-rose-600">Purchase</span><span className="text-slate-300">•</span><span id="txd-date" className="text-slate-500 font-medium">—</span></p>
               </div>
               <div className="flex items-center gap-1.5">
                 <button type="button" data-onclick="openBillFromDetail()" title="Print / Share Bill" aria-label="Print bill" className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 transition">

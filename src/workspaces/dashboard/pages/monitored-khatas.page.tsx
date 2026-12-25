@@ -14,7 +14,7 @@ export default function MonitoredKhatasPage() {
       }
     >
       {/* TODAY'S SNAPSHOT */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+      <div className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2 sm:space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-sm font-extrabold">Today&apos;s Snapshot</p>
@@ -22,32 +22,32 @@ export default function MonitoredKhatasPage() {
           </div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Observer</span>
         </div>
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">In</p>
-            <p id="mon-kpi-in" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">₹0</p>
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+          <div className="p-2 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchase</p>
+            <p id="mon-kpi-in" className="text-xs sm:text-base font-extrabold mt-0.5 break-words">₹0</p>
           </div>
-          <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Out</p>
-            <p id="mon-kpi-out" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">₹0</p>
+          <div className="p-2 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Sell</p>
+            <p id="mon-kpi-out" className="text-xs sm:text-base font-extrabold mt-0.5 break-words">₹0</p>
           </div>
-          <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+          <div className="p-2 sm:p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Balance</p>
-            <p id="mon-kpi-net" className="text-sm sm:text-base font-extrabold mt-0.5 truncate">₹0</p>
+            <p id="mon-kpi-net" className="text-xs sm:text-base font-extrabold mt-0.5 break-words">₹0</p>
           </div>
         </div>
       </div>
 
-      {/* ALL / INPUT / OUTPUT TABS */}
+      {/* ALL / PURCHASE / SELL TABS */}
       <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80">
         <button id="mon-tab-all-btn" type="button" data-onclick="setMonitoredTab('all')" className="py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer">
           All
         </button>
         <button id="mon-tab-in-btn" type="button" data-onclick="setMonitoredTab('in')" className="py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer">
-          Input
+          Purchase
         </button>
         <button id="mon-tab-out-btn" type="button" data-onclick="setMonitoredTab('out')" className="py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer">
-          Output
+          Sell
         </button>
       </div>
 

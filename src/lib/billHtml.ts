@@ -9,7 +9,7 @@ export function getBillTotals(bill: BillSnapshot) {
   const multi = isMultiBill(bill);
   const totalIn = Number(bill.totalIn || 0);
   const totalOut = Number(bill.totalOut || 0);
-  const netBalance = Number(bill.netBalance ?? (totalIn - totalOut));
+  const netBalance = Number(bill.netBalance ?? (totalOut - totalIn));
   const isMixed = multi && totalIn > 0 && totalOut > 0;
   if (isMixed) {
     const absNet = Math.abs(netBalance);
@@ -17,16 +17,17 @@ export function getBillTotals(bill: BillSnapshot) {
   }
   const subtotal = Number(bill.amount || 0);
   const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
+  const taxRate = Number(tax.rate || 0);
   let grandTotal = subtotal;
   let taxHtml = '';
-  if (tax.enabled && Number(tax.rate) > 0) {
+  if (tax.enabled && taxRate > 0) {
     if (tax.mode === 'exclusive') {
-      const taxAmt = subtotal * (Number(tax.rate) / 100);
+      const taxAmt = subtotal * (taxRate / 100);
       grandTotal = subtotal + taxAmt;
-      taxHtml = `<div class="flex justify-between text-slate-600 dark:text-slate-300"><span>${escapeHtml(tax.label)} (${tax.rate}%)</span><span class="font-semibold">${formatINR(taxAmt)}</span></div>`;
+      taxHtml = `<div class="flex justify-between text-slate-600 dark:text-slate-300"><span>${escapeHtml(tax.label)} (${taxRate}%)</span><span class="font-semibold">${formatINR(taxAmt)}</span></div>`;
     } else {
-      const taxAmt = subtotal - (subtotal / (1 + Number(tax.rate) / 100));
-      taxHtml = `<div class="flex justify-between text-slate-500"><span>Includes ${escapeHtml(tax.label)} (${tax.rate}%)</span><span>${formatINR(taxAmt)}</span></div>`;
+      const taxAmt = subtotal - (subtotal / (1 + taxRate / 100));
+      taxHtml = `<div class="flex justify-between text-slate-500"><span>Includes ${escapeHtml(tax.label)} (${taxRate}%)</span><span>${formatINR(taxAmt)}</span></div>`;
     }
   }
   return { subtotal, grandTotal, taxHtml, isMixed: false, totalIn, totalOut, netBalance };
@@ -51,18 +52,26 @@ function buildPaymentsSectionHtml(
         mode: String(bill.mode || 'Cash'),
         amount: grandTotal,
       }];
-  const totalPaid = paymentsList.reduce((s, p) => s + p.amount, 0);
-  const rowsHtml = paymentsList.map((p, idx) => `
+  const isCreditMode = (mode: string) => String(mode || '').trim().toLowerCase() === 'credit';
+  const totalPaid = paymentsList.reduce((s, p) => s + (isCreditMode(p.mode) ? 0 : p.amount), 0);
+  const totalCredit = paymentsList.reduce((s, p) => s + (isCreditMode(p.mode) ? p.amount : 0), 0);
+  const rowsHtml = paymentsList.map((p, idx) => {
+    const isCredit = isCreditMode(p.mode);
+    return `
     <tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800">
       <td class="py-1.5 pl-3 pr-2 text-slate-600 dark:text-slate-300 whitespace-nowrap font-medium">${p.date ? escapeHtml(formatBillDate(p.date)) : '—'}</td>
-      <td class="py-1.5 px-2 font-bold text-slate-800 dark:text-slate-100">${escapeHtml(p.mode)}</td>
-      <td class="py-1.5 pl-2 pr-3 text-right font-extrabold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(p.amount)}</td>
-    </tr>`).join('');
+      <td class="py-1.5 px-2 font-bold ${isCredit ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-100'}">${escapeHtml(p.mode)}${isCredit ? ' <span class="text-[9px] font-semibold uppercase tracking-wider opacity-80">(Due)</span>' : ''}</td>
+      <td class="py-1.5 pl-2 pr-3 text-right font-extrabold ${isCredit ? 'text-amber-700 dark:text-amber-400' : 'text-slate-900 dark:text-white'} whitespace-nowrap">${formatINR(p.amount)}</td>
+    </tr>`;
+  }).join('');
   return `
     <div class="rounded-xl border ${theme.borderCls} overflow-hidden">
-      <div class="px-3 py-1.5 ${theme.headBgCls} flex items-center justify-between gap-2">
+      <div class="px-3 py-1.5 ${theme.headBgCls} flex flex-wrap items-center justify-between gap-2">
         <p class="text-[10px] font-extrabold uppercase tracking-wider ${theme.headTextCls}">Payments (${paymentsList.length})</p>
-        ${paymentsList.length > 1 ? `<p class="text-[10px] font-extrabold ${theme.headTextCls}">Total: ${formatINR(totalPaid)}</p>` : ''}
+        <div class="flex items-center gap-2 text-[10px] font-extrabold ${theme.headTextCls}">
+          ${totalPaid > 0 ? `<span>Paid: ${formatINR(totalPaid)}</span>` : ''}
+          ${totalCredit > 0 ? `<span class="text-amber-700 dark:text-amber-400">Due: ${formatINR(totalCredit)}</span>` : ''}
+        </div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full text-[11px]">
@@ -106,9 +115,9 @@ function buildItemsTableHtml(
     const txLines = bill.transactions || [];
     const txRows = txLines.map((ln, idx) => {
       const lnIn = ln.type === 'in';
-      const detailTitle = ln.particulars || (lnIn ? 'Purchase / Input' : 'Sell / Output');
+      const detailTitle = ln.particulars || (lnIn ? 'Purchase' : 'Sell');
       const itemsSub = Array.isArray(ln.items) && ln.items.length > 1
-        ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">${ln.items.map((it) => `${escapeHtml(it.itemName)} × ${it.qty} (${formatINR(Number(it.price || 0) * Number(it.qty || 0))})`).join(' • ')}</p>`
+        ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">${ln.items.map((it) => `${escapeHtml(it.itemName)} × ${Number(it.qty || 0)} (${formatINR(Number(it.price || 0) * Number(it.qty || 0))})`).join(' • ')}</p>`
         : '';
       const noteSub = ln.notes
         ? `<p class="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5 leading-snug">Note: ${escapeHtml(ln.notes)}</p>`
@@ -185,8 +194,8 @@ function buildItemsTableHtml(
     </table>`;
 }
 
-/** Dedicated Input (Purchase / Stock In) Bill UI — rose voucher theme, Supplier-first layout. */
-function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): string {
+/** Dedicated Purchase (Stock In) Bill UI — rose voucher theme, Supplier-first layout. */
+function renderPurchaseBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): string {
   const multi = isMultiBill(bill);
   const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
   const { subtotal, grandTotal, taxHtml } = getBillTotals(bill);
@@ -234,7 +243,7 @@ function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): s
         </div>
         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 border border-white/25 text-[10px] font-extrabold uppercase tracking-wider shrink-0">
           <span class="w-1.5 h-1.5 rounded-full bg-rose-200"></span>
-          ${multi ? `Purchase • ${bill.transactions?.length || 0} txns` : 'Input • Stock In'}
+          ${multi ? `Purchase • ${bill.transactions?.length || 0} txns` : 'Purchase • Stock In'}
         </span>
       </div>
 
@@ -242,13 +251,13 @@ function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): s
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/50 space-y-0.5 min-w-0">
             <p class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700 dark:text-rose-300">Purchased From (Supplier)</p>
-            <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.party)}</p>
-            ${bill.partyEmail ? `<p class="text-[10px] text-slate-600 dark:text-slate-400 truncate">${escapeHtml(bill.partyEmail)}</p>` : ''}
+            <p class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.party)}</p>
+            ${bill.partyEmail ? `<p class="text-[10px] text-slate-600 dark:text-slate-400 break-words">${escapeHtml(bill.partyEmail)}</p>` : ''}
           </div>
           <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700 space-y-0.5 min-w-0 sm:text-right">
             <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Purchased By</p>
-            <h4 class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.business?.name || 'Denapawna')}</h4>
-            ${bill.business?.address ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(bill.business.address)}</p>` : ''}
+            <h4 class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.business?.name || 'Denapawna')}</h4>
+            ${bill.business?.address ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(bill.business.address)}</p>` : ''}
             ${bill.business?.phone ? `<p class="text-[10px] text-slate-500 dark:text-slate-400">${escapeHtml(bill.business.phone)}</p>` : ''}
             ${tax.enabled && tax.number ? `<p class="inline-block mt-1 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[9px] font-mono font-bold text-slate-600 dark:text-slate-300">GSTIN: ${escapeHtml(tax.number)}</p>` : ''}
           </div>
@@ -285,7 +294,7 @@ function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): s
                 <span class="text-[11px] font-extrabold uppercase tracking-wider">Total Purchase</span>
                 <span class="text-base sm:text-lg font-extrabold">-${formatINR(grandTotal)}</span>
               </div>
-              <p class="text-[9px] font-bold text-rose-100 uppercase tracking-wider text-right">Deducted in ledger (Input)</p>
+              <p class="text-[9px] font-bold text-rose-100 uppercase tracking-wider text-right">Deducted in ledger (Purchase)</p>
             </div>
           </div>
         </div>
@@ -305,7 +314,7 @@ function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): s
             <p class="font-semibold text-slate-500 dark:text-slate-400">Supplier&apos;s Signature</p>
           </div>
           <div class="pt-6 border-t border-dashed border-slate-300 dark:border-slate-700 text-right">
-            <p class="font-semibold text-slate-500 dark:text-slate-400">Buyer / ${escapeHtml(bill.business?.name || 'Denapawna')}</p>
+            <p class="font-semibold text-slate-500 dark:text-slate-400">Customer / ${escapeHtml(bill.business?.name || 'Denapawna')}</p>
           </div>
         </div>
       </div>
@@ -320,8 +329,8 @@ function renderInputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): s
     </div>`;
 }
 
-/** Dedicated Output (Sell / Stock Out) Invoice UI — emerald retail invoice theme, Seller-first layout. */
-function renderOutputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): string {
+/** Dedicated Sell (Stock Out) Invoice UI — emerald retail invoice theme, Seller-first layout. */
+function renderSellBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): string {
   const multi = isMultiBill(bill);
   const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
   const { subtotal, grandTotal, taxHtml } = getBillTotals(bill);
@@ -376,7 +385,7 @@ function renderOutputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): 
           <p class="text-xs font-mono font-extrabold text-slate-800 dark:text-slate-100">#${escapeHtml(invNo)}</p>
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            ${multi ? `Sell • ${bill.transactions?.length || 0} txns` : 'Output • Stock Out'}
+            ${multi ? `Sell • ${bill.transactions?.length || 0} txns` : 'Sell • Stock Out'}
           </span>
         </div>
       </div>
@@ -385,8 +394,8 @@ function renderOutputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 items-center">
           <div class="min-w-0 space-y-0.5">
             <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Billed To (Customer)</p>
-            <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.party)}</p>
-            ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(bill.partyEmail)}</p>` : ''}
+            <p class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.party)}</p>
+            ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(bill.partyEmail)}</p>` : ''}
           </div>
           <div class="sm:text-right">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">${hasDateRange ? 'Invoice Period' : 'Invoice Date'}</p>
@@ -420,7 +429,7 @@ function renderOutputBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): 
                 <span class="text-[11px] font-extrabold uppercase tracking-wider">Grand Total</span>
                 <span class="text-base sm:text-lg font-extrabold">+${formatINR(grandTotal)}</span>
               </div>
-              <p class="text-[9px] font-bold text-emerald-100 uppercase tracking-wider text-right">Added in ledger (Output)</p>
+              <p class="text-[9px] font-bold text-emerald-100 uppercase tracking-wider text-right">Added in ledger (Sell)</p>
             </div>
           </div>
         </div>
@@ -467,15 +476,16 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
     headTextCls: 'text-slate-600 dark:text-slate-300',
   });
   const wordsText = buildAmountWords(grandTotal);
-  const netLabel = netBalance > 0.004 ? 'Net Purchase' : (netBalance < -0.004 ? 'Net Sell' : 'Net Settled');
+  const netLabel = netBalance > 0.004 ? 'Net Sell' : (netBalance < -0.004 ? 'Net Purchase' : 'Net Settled');
+  const netSign = netBalance > 0.004 ? '+' : (netBalance < -0.004 ? '-' : '');
   const txLines = bill.transactions || [];
   const totalQty = (Array.isArray(bill.items) ? bill.items : []).reduce((s, it) => s + Number(it.qty || 0), 0);
 
   const txRows = txLines.map((ln, idx) => {
     const lnIn = ln.type === 'in';
-    const detailTitle = ln.particulars || (lnIn ? 'Purchase / Input' : 'Sell / Output');
+    const detailTitle = ln.particulars || (lnIn ? 'Purchase' : 'Sell');
     const itemsSub = Array.isArray(ln.items) && ln.items.length > 1
-      ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">${ln.items.map((it) => `${escapeHtml(it.itemName)} × ${it.qty} (${formatINR(Number(it.price || 0) * Number(it.qty || 0))})`).join(' • ')}</p>`
+      ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">${ln.items.map((it) => `${escapeHtml(it.itemName)} × ${Number(it.qty || 0)} (${formatINR(Number(it.price || 0) * Number(it.qty || 0))})`).join(' • ')}</p>`
       : '';
     const noteSub = ln.notes
       ? `<p class="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5 leading-snug">Note: ${escapeHtml(ln.notes)}</p>`
@@ -484,7 +494,7 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
       <td class="py-2.5 pl-2.5 pr-1.5 whitespace-nowrap font-semibold text-slate-700 dark:text-slate-200">${escapeHtml(formatBillDate(ln.date))}</td>
       <td class="py-2.5 pr-2 min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-wider shrink-0 ${lnIn ? 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800' : 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'}">${lnIn ? 'IN' : 'OUT'}</span>
+          <span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-wider shrink-0 ${lnIn ? 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800' : 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'}">${lnIn ? 'PURCHASE' : 'SELL'}</span>
           <span class="font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(detailTitle)}</span>
         </div>
         ${itemsSub}
@@ -520,8 +530,8 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 items-center">
           <div class="min-w-0 space-y-0.5">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Party</p>
-            <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(bill.party)}</p>
-            ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(bill.partyEmail)}</p>` : ''}
+            <p class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.party)}</p>
+            ${bill.partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(bill.partyEmail)}</p>` : ''}
           </div>
           <div class="sm:text-right">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Period</p>
@@ -564,16 +574,16 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
           </div>
           <div class="order-1 sm:order-2 space-y-1.5">
             <div class="flex justify-between text-rose-700 dark:text-rose-400 px-1">
-              <span>Total Input (Purchase)</span>
+              <span>Total Purchase</span>
               <span class="font-bold">-${formatINR(totalIn)}</span>
             </div>
             <div class="flex justify-between text-emerald-700 dark:text-emerald-400 px-1">
-              <span>Total Output (Sell)</span>
+              <span>Total Sell</span>
               <span class="font-bold">+${formatINR(totalOut)}</span>
             </div>
             <div class="p-3 rounded-xl bg-gradient-to-r from-slate-700 to-slate-800 text-white flex items-center justify-between gap-2 shadow-sm">
               <span class="text-[11px] font-extrabold uppercase tracking-wider">${netLabel}</span>
-              <span class="text-base sm:text-lg font-extrabold">${formatINR(grandTotal)}</span>
+              <span class="text-base sm:text-lg font-extrabold">${netSign}${formatINR(grandTotal)}</span>
             </div>
           </div>
         </div>
@@ -608,11 +618,11 @@ function renderStatementBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions
     </div>`;
 }
 
-/** Renders distinct bill UIs for Input (Purchase), Output (Sell), and mixed Statement bills. */
+/** Renders distinct bill UIs for Purchase, Sell, and mixed Statement bills. */
 export function renderBillSheetHtml(bill: BillSnapshot, opts: BillSheetOptions): string {
   const { isMixed } = getBillTotals(bill);
   if (isMixed) return renderStatementBillSheetHtml(bill, opts);
   return bill.type === 'in'
-    ? renderInputBillSheetHtml(bill, opts)
-    : renderOutputBillSheetHtml(bill, opts);
+    ? renderPurchaseBillSheetHtml(bill, opts)
+    : renderSellBillSheetHtml(bill, opts);
 }

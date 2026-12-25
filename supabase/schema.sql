@@ -1,29 +1,145 @@
 -- Run this once in your Supabase Dashboard -> SQL Editor -> New query
--- Creates the table used by src/lib/supabase.ts for cloud sync & realtime.
+-- Clean, hardened multi-user schema for DenaPawna.
+-- Includes:
+--   * Per-user isolated khata_states (owner_id = auth.uid())
+--   * Authenticated-only profiles (no anonymous email enumeration)
+--   * Read-only cross-user sharing via khata_observers
+--   * Public bill verification via narrow RPC get_public_bill(bill_id) (never exposes private khata_states)
+--   * Public store/product lookup via store_listings
+--   * Owner-scoped approvals, product_batches, stock_movements, device_sessions
 
+-- Drop legacy open policies if upgrading from earlier prototype schema
+do $$
+begin
+  if to_regclass('public.khata_states') is not null then
+    drop policy if exists "Allow anon access to khata_states default row" on public.khata_states;
+  end if;
+  if to_regclass('public.profiles') is not null then
+    drop policy if exists "Allow reading registered profiles" on public.profiles;
+  end if;
+  if to_regclass('public.approvals') is not null then
+    drop policy if exists "Allow access to approvals" on public.approvals;
+  end if;
+  if to_regclass('public.product_batches') is not null then
+    drop policy if exists "Allow access to product batches" on public.product_batches;
+  end if;
+  if to_regclass('public.stock_movements') is not null then
+    drop policy if exists "Allow access to stock movements" on public.stock_movements;
+  end if;
+end $$;
+
+-- =====================================================================
+-- 1. Khata States (per-user isolated)
+-- =====================================================================
 create table if not exists public.khata_states (
   id text primary key,
+  owner_id uuid references auth.users(id) on delete cascade,
   state jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
 
--- Enable Row Level Security (RLS)
+alter table public.khata_states
+  add column if not exists owner_id uuid references auth.users(id) on delete cascade;
+
 alter table public.khata_states enable row level security;
 
--- NOTE: The current app syncs a single shared row (id = 'default') using the anon key.
--- For quick local/prototype setup, the policy below allows read/write on that row.
--- For production multi-user security, scope rows by auth.uid() and require `to authenticated`.
-drop policy if exists "Allow anon access to khata_states default row" on public.khata_states;
-create policy "Allow anon access to khata_states default row"
+drop policy if exists "Owners manage own khata_states" on public.khata_states;
+create policy "Owners manage own khata_states"
   on public.khata_states
   for all
-  using (id = 'default')
-  with check (id = 'default');
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
 
--- Enable Realtime updates on public.khata_states
-alter publication supabase_realtime add table public.khata_states;
+-- =====================================================================
+-- 2. Read-only Observers (cross-user Monitored Khatas)
+-- =====================================================================
+create table if not exists public.khata_observers (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  observer_email text not null,
+  observer_name text not null default '',
+  role text not null default 'Observer',
+  created_at timestamptz not null default now(),
+  unique (owner_id, observer_email)
+);
 
--- Registered users table for searching Received From / Given To by Gmail
+alter table public.khata_observers enable row level security;
+
+drop policy if exists "Owners manage own observers" on public.khata_observers;
+create policy "Owners manage own observers"
+  on public.khata_observers
+  for all
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
+
+drop policy if exists "Observers can view own grants" on public.khata_observers;
+create policy "Observers can view own grants"
+  on public.khata_observers
+  for select
+  to authenticated
+  using (lower(observer_email) = lower(coalesce(auth.jwt()->>'email', '')));
+
+drop policy if exists "Observers read shared khata_states" on public.khata_states;
+create policy "Observers read shared khata_states"
+  on public.khata_states
+  for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.khata_observers o
+      where o.owner_id = khata_states.owner_id
+        and lower(o.observer_email) = lower(coalesce(auth.jwt()->>'email', ''))
+    )
+  );
+
+do $$
+begin
+  alter publication supabase_realtime add table public.khata_states;
+exception when duplicate_object then null;
+end $$;
+
+-- =====================================================================
+-- 3. Public Bills (narrow public verification without exposing khata_states)
+-- =====================================================================
+create table if not exists public.public_bills (
+  bill_id text primary key,
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  bill jsonb not null,
+  bill_sig text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.public_bills enable row level security;
+
+drop policy if exists "Owners manage own public bills" on public.public_bills;
+create policy "Owners manage own public bills"
+  on public.public_bills
+  for all
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
+
+-- Narrow lookup RPC: returns ONLY the requested bill_id (prevents listing all bills).
+create or replace function public.get_public_bill(p_bill_id text)
+returns table (bill_id text, bill jsonb, bill_sig text)
+language sql
+security definer
+set search_path = public
+as $$
+  select pb.bill_id, pb.bill, pb.bill_sig
+  from public.public_bills pb
+  where upper(pb.bill_id) = upper(trim(coalesce(p_bill_id, '')))
+  limit 1;
+$$;
+
+grant execute on function public.get_public_bill(text) to anon, authenticated;
+
+-- =====================================================================
+-- 4. Registered Profiles (authenticated users only)
+-- =====================================================================
 create table if not exists public.profiles (
   id uuid primary key,
   email text unique not null,
@@ -33,10 +149,11 @@ create table if not exists public.profiles (
 
 alter table public.profiles enable row level security;
 
-drop policy if exists "Allow reading registered profiles" on public.profiles;
-create policy "Allow reading registered profiles"
+drop policy if exists "Authenticated users read profiles" on public.profiles;
+create policy "Authenticated users read profiles"
   on public.profiles
   for select
+  to authenticated
   using (true);
 
 drop policy if exists "Allow authenticated users to upsert own profile" on public.profiles;
@@ -47,7 +164,6 @@ create policy "Allow authenticated users to upsert own profile"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
--- Keep public.profiles synced whenever a user signs up or updates auth metadata
 create or replace function public.handle_auth_user_profile()
 returns trigger
 language plpgsql
@@ -80,7 +196,6 @@ create trigger on_auth_user_profile_sync
   after insert or update on auth.users
   for each row execute function public.handle_auth_user_profile();
 
--- Backfill existing auth.users into public.profiles
 insert into public.profiles (id, email, name, updated_at)
 select
   id,
@@ -99,9 +214,12 @@ set
   name = excluded.name,
   updated_at = now();
 
--- Approvals table with WebSocket Realtime support
+-- =====================================================================
+-- 5. Approvals (owner-scoped with Realtime)
+-- =====================================================================
 create table if not exists public.approvals (
   id text primary key,
+  owner_id uuid references auth.users(id) on delete cascade,
   title text not null,
   description text,
   requested_by text,
@@ -112,22 +230,28 @@ create table if not exists public.approvals (
   updated_at timestamptz not null default now()
 );
 
+alter table public.approvals
+  add column if not exists owner_id uuid references auth.users(id) on delete cascade;
+
 alter table public.approvals enable row level security;
 
-drop policy if exists "Allow access to approvals" on public.approvals;
-create policy "Allow access to approvals"
+drop policy if exists "Owners manage own approvals" on public.approvals;
+create policy "Owners manage own approvals"
   on public.approvals
   for all
-  using (true)
-  with check (true);
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
 
-alter publication supabase_realtime add table public.approvals;
+do $$
+begin
+  alter publication supabase_realtime add table public.approvals;
+exception when duplicate_object then null;
+end $$;
 
--- Device-bound refresh sessions: one bound session per user per device.
--- src/lib/deviceSession.ts issues a permanent deviceId per browser, stores the
--- Supabase session in a device-namespaced, device-signed envelope, and keeps the
--- refresh token alive on that device. This table lets the server verify and revoke
--- the binding (a session copied to another device will not pass verification).
+-- =====================================================================
+-- 6. Device-bound Sessions
+-- =====================================================================
 create table if not exists public.device_sessions (
   user_id uuid not null references auth.users(id) on delete cascade,
   device_id text not null,
@@ -148,17 +272,9 @@ create policy "Users manage own device sessions"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
--- Supabase Dashboard -> Authentication -> Sessions (for "never expire on that device"):
---   * Leave "Time-box user sessions" OFF and "Inactivity timeout" OFF
---   * Leave "Single session per user" OFF (so each device keeps its own session)
--- With refresh token rotation enabled (default), refresh tokens never expire and
--- the client's autoRefreshToken + keep-alive renews the session indefinitely on
--- the bound device until sign-out or a password/security change.
-
 -- =====================================================================
--- Phase 2: Globally unique product catalog, batch tracking & movements
+-- 7. Global Product Catalog, Batches & Movements
 -- =====================================================================
-
 create table if not exists public.global_products (
   id uuid primary key default gen_random_uuid(),
   canonical_key text unique not null,
@@ -194,13 +310,14 @@ create policy "Allow authenticated users to insert global products"
   on public.global_products
   for insert
   to authenticated
-  with check (true);
+  with check (created_by = auth.uid());
 
 create index if not exists idx_global_products_name_lower
   on public.global_products (lower(name));
 
 create table if not exists public.product_batches (
   id text primary key,
+  owner_id uuid references auth.users(id) on delete cascade,
   product_id text not null,
   global_product_id uuid references public.global_products(id),
   batch_code text not null,
@@ -217,23 +334,28 @@ create table if not exists public.product_batches (
     check (status in ('active', 'depleted', 'expired', 'closed')),
   notes text,
   created_at timestamptz not null default now(),
-  unique (product_id, batch_code)
+  unique (owner_id, product_id, batch_code)
 );
+
+alter table public.product_batches
+  add column if not exists owner_id uuid references auth.users(id) on delete cascade;
 
 alter table public.product_batches enable row level security;
 
-drop policy if exists "Allow access to product batches" on public.product_batches;
-create policy "Allow access to product batches"
+drop policy if exists "Owners manage own product batches" on public.product_batches;
+create policy "Owners manage own product batches"
   on public.product_batches
   for all
-  using (true)
-  with check (true);
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
 
 create index if not exists idx_product_batches_fifo
   on public.product_batches (product_id, status, purchase_date asc, created_at asc);
 
 create table if not exists public.stock_movements (
   id text primary key,
+  owner_id uuid references auth.users(id) on delete cascade,
   product_id text not null,
   batch_id text references public.product_batches(id),
   tx_id text,
@@ -246,22 +368,25 @@ create table if not exists public.stock_movements (
   created_at timestamptz not null default now()
 );
 
+alter table public.stock_movements
+  add column if not exists owner_id uuid references auth.users(id) on delete cascade;
+
 alter table public.stock_movements enable row level security;
 
-drop policy if exists "Allow access to stock movements" on public.stock_movements;
-create policy "Allow access to stock movements"
+drop policy if exists "Owners manage own stock movements" on public.stock_movements;
+create policy "Owners manage own stock movements"
   on public.stock_movements
   for all
-  using (true)
-  with check (true);
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
 
 create index if not exists idx_stock_movements_product
   on public.stock_movements (product_id, date desc, created_at desc);
 
 -- =====================================================================
--- Public Store & Product Listings (multi-store lookup by pincode)
+-- 8. Public Store & Product Listings (multi-store lookup by pincode)
 -- =====================================================================
-
 create table if not exists public.store_listings (
   id text primary key,
   owner_id uuid references auth.users(id) on delete cascade,
@@ -310,4 +435,3 @@ create index if not exists idx_store_listings_pincode
 
 create index if not exists idx_store_listings_product_name
   on public.store_listings (lower(product_name));
-

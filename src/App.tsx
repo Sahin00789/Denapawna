@@ -1,8 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { AuthProvider, clearOAuthParamsInUrl, hasOAuthCallbackParams, useAuth } from './context/AuthContext';
-import { fetchKhataStateFromCloud, isSupabaseConfigured } from './lib/supabase';
-import { useKhataStore } from './store/useKhataStore';
 import PwaManager from './components/PwaManager';
 
 const PublicWorkspace = lazy(() => import('./workspaces/public/PublicWorkspace'));
@@ -51,7 +48,6 @@ function AppLoader({ label = 'Loading...' }: { label?: string }) {
 
 function AppRoutes() {
   const { user, loading, isConfigured } = useAuth();
-  const setSyncStatus = useKhataStore((s) => s.setSyncStatus);
   const [pathname, setPathname] = useState(() => window.location.pathname);
 
   useEffect(() => {
@@ -77,7 +73,10 @@ function AppRoutes() {
       if (user) {
         clearOAuthParamsInUrl('/dashboard');
         setPathname('/dashboard');
-      } else if (window.location.search.includes('error_description=')) {
+      } else if (
+        window.location.search.includes('error_description=') ||
+        window.location.hash.includes('error_description=')
+      ) {
         clearOAuthParamsInUrl('/auth');
         setPathname('/auth');
       }
@@ -101,19 +100,6 @@ function AppRoutes() {
       navigate('/auth', true);
     }
   }, [loading, user, workspace, isConfigured, oauthCallback]);
-
-  useQuery({
-    queryKey: ['khata-cloud-state'],
-    queryFn: async () => {
-      setSyncStatus('syncing');
-      const data = await fetchKhataStateFromCloud();
-      setSyncStatus('synced');
-      return data;
-    },
-    enabled: isSupabaseConfigured() && workspace === 'dashboard' && Boolean(user),
-    staleTime: 30_000,
-    retry: false,
-  });
 
   // Avoid flashing login or home page while resolving session or OAuth redirect
   if (isPwaStandalone() && workspace === 'public' && !oauthCallback) {

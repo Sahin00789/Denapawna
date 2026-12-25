@@ -1,6 +1,8 @@
 import toast from 'react-hot-toast';
 import { useKhataStore } from '../../../store/useKhataStore';
-import { isSupabaseConfigured, isCloudTableMissing, isProfilesTableMissing, saveKhataStateToCloud, fetchKhataStateFromCloud, subscribeKhataStateRealtime, fetchRegisteredUsers, findRegisteredUserByEmail, fetchApprovalsFromCloud, subscribeApprovalsRealtime, supabase } from '../../../lib/supabase';
+import { isSupabaseConfigured, isCloudTableMissing, isProfilesTableMissing, saveKhataStateToCloud, fetchKhataStateFromCloud, subscribeKhataStateRealtime, syncStoreListingsToCloud, syncPublicBillsToCloud, syncObserversToCloud, fetchSharedKhatasFromCloud, resetSupabaseSyncCaches, fetchRegisteredUsers, findRegisteredUserByEmail, fetchApprovalsFromCloud, subscribeApprovalsRealtime, supabase } from '../../../lib/supabase';
+import { queryClient } from '../../../lib/queryClient';
+import { queryKeys } from '../../../lib/queryKeys';
 import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatBillDate, formatBillDateRange, getBillId, getBillUrl, getInvoiceNumber, isMultiBill, verifyBillSnapshot, type BillSnapshot } from '../../../lib/bills';
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
@@ -29,9 +31,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let cloudLoaded = false;
   let currentView = 'ledger';
   let ledgerTab = 'all';
+  let selectedLedgerMonth = '';
+  let selectedLedgerDate = '';
   let activeMonitoredKhataId: string | null = null;
   let monitoredTab: 'all' | 'in' | 'out' = 'all';
-  let activePartyKey: Record<'buyers' | 'suppliers', string | null> = { buyers: null, suppliers: null };
+  let activePartyKey: Record<'customers' | 'suppliers', string | null> = { customers: null, suppliers: null };
   let activeStockCategory = 'All';
   let itemPickerCategory = 'All';
   let currentDetailTxId = null;
@@ -67,7 +71,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let dueMode = 'Cash';
   let duePaymentRows: Array<{ date: string; mode: string; amount: number }> = [];
   let registeredProfiles: Array<{ name: string; email: string; id?: string }> = [];
-  let cloudSaveTimer = null;
+  let cloudSaveTimer: number | null = null;
+  let localDirty = false;
+  let authStateSub: { unsubscribe?: () => void } | null = null;
+  let storeListingsTimer: number | null = null;
+  let sharedKhatas: Array<{ id: string; name: string; ownerName: string; contact: string; role: string; transactions: any[]; fromObserver: boolean }> = [];
   let lastSyncError = '';
   let billQrCleanup: (() => void) | undefined;
   let currentActiveBill: { bill: BillSnapshot; billSig: string } | null = null;
@@ -77,13 +85,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let multiBillSelectedIds = new Set<string>();
   let userQrCleanup: (() => void) | undefined;
   let scannedUserResult: { name: string; email: string; isRegistered: boolean } | null = null;
+  let userQrScanTarget: 'profile' | 'tx' | 'observer' = 'profile';
 
   const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
   const nameFromEmail = (email) => {
     const local = String(email || '').split('@')[0].split(/[._\-\d+]/)[0] || 'User';
     return local.charAt(0).toUpperCase() + local.slice(1);
   };
-  const todayISO = () => new Date().toISOString().slice(0, 10);
+  const todayISO = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const isLowStockProduct = (p: any) => Number(p?.qty || 0) <= Number(p?.reorderLevel ?? 5);
 
   function emptyState() {
     return {
@@ -160,17 +173,25 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
   function scheduleCloudSave() {
     if (!isSupabaseConfigured() || isCloudTableMissing() || !cloudLoaded) return;
-    clearTimeout(cloudSaveTimer);
-    cloudSaveTimer = setTimeout(async () => {
+    localDirty = true;
+    if (cloudSaveTimer !== null) clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = window.setTimeout(async () => {
+      cloudSaveTimer = null;
       try {
         useKhataStore.getState().setSyncStatus('syncing');
-        await saveKhataStateToCloud(state);
+        const saved = await saveKhataStateToCloud(state);
+        if (saved && (saved as any).updated_at) {
+          state.updatedAt = (saved as any).updated_at;
+        }
         if (isCloudTableMissing()) {
+          localDirty = false;
           useKhataStore.getState().setSyncStatus('idle');
           updateSyncStatusUI('idle');
           return;
         }
+        localDirty = false;
         useKhataStore.getState().markSynced();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.khataState });
         lastSyncError = '';
       }
       catch (err) {
@@ -180,6 +201,29 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         if (msg !== lastSyncError) { lastSyncError = msg; console.warn('Supabase sync failed:', msg); showToast(`Sync error: ${msg}`, 'error'); }
       }
     }, 1200);
+  }
+
+  function scheduleStoreListingsSync() {
+    if (!isSupabaseConfigured() || !cloudLoaded) return;
+    if (storeListingsTimer !== null) clearTimeout(storeListingsTimer);
+    storeListingsTimer = window.setTimeout(() => {
+      storeListingsTimer = null;
+      void syncStoreListingsToCloud(state).then((changed) => {
+        if (changed) void queryClient.invalidateQueries({ queryKey: queryKeys.publicListings });
+      });
+      void syncPublicBillsToCloud(state);
+      void syncObserversToCloud(state.observers);
+    }, 2000);
+  }
+
+  async function refreshSharedKhatas() {
+    if (!isSupabaseConfigured()) return;
+    try {
+      sharedKhatas = await fetchSharedKhatasFromCloud();
+      renderMonitoredKhatas();
+    } catch {
+      // ignore transient observer fetch failures
+    }
   }
 
   async function tryCloudLoad(showMsg = false) {
@@ -205,17 +249,20 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         }
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
         useKhataStore.getState().setKhataState({ ...state });
+        queryClient.setQueryData(queryKeys.khataState, state);
         applyTheme(); renderAll(); if (state.loggedIn) enterApp(false);
         if (showMsg) showToast('Synced from Supabase');
       } else if (showMsg) {
         showToast('No cloud data found yet');
       }
       cloudLoaded = true;
+      localDirty = false;
+      scheduleStoreListingsSync();
       useKhataStore.getState().markSynced();
       lastSyncError = '';
       updateSyncStatusUI('synced');
     } catch (err) {
-      cloudLoaded = true;
+      // Keep cloudLoaded = false on transient/network failure so offline edits never overwrite cloud data.
       const msg = String(err?.message || err || 'Unknown error');
       useKhataStore.getState().setSyncStatus('error'); updateSyncStatusUI('error');
       lastSyncError = msg;
@@ -228,22 +275,33 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
   function startRealtimeSync() {
     if (!isSupabaseConfigured()) return null;
-    return subscribeKhataStateRealtime((cloud) => {
-      if (!cloud || typeof cloud !== 'object') return;
-      const incomingUpdated = cloud.updatedAt || cloud.updated_at;
-      const localUpdated = state?.updatedAt;
-      if (incomingUpdated && localUpdated && incomingUpdated === localUpdated) return;
-      const prevUser = state.user;
-      const prevLoggedIn = state.loggedIn;
-      state = normalizeState(cloud);
-      if (prevLoggedIn && prevUser?.email) {
-        state.loggedIn = true;
-        state.user = { ...state.user, email: prevUser.email, name: prevUser.name || state.user.name };
-      }
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
-      useKhataStore.getState().setKhataState({ ...state });
-      applyTheme(); renderAll(); if (state.loggedIn) enterApp(false);
-    });
+    const handle = { current: null as ReturnType<typeof subscribeKhataStateRealtime> };
+    void (async () => {
+      let ownerId: string | undefined;
+      try {
+        const { data } = await supabase!.auth.getSession();
+        ownerId = data?.session?.user?.id || undefined;
+      } catch {}
+      handle.current = subscribeKhataStateRealtime((cloud) => {
+        if (!cloud || typeof cloud !== 'object') return;
+        if (localDirty || cloudSaveTimer !== null) return;
+        const incomingUpdated = cloud.updatedAt || cloud.updated_at;
+        const localUpdated = state?.updatedAt;
+        if (incomingUpdated && localUpdated && incomingUpdated === localUpdated) return;
+        const prevUser = state.user;
+        const prevLoggedIn = state.loggedIn;
+        state = normalizeState(cloud);
+        if (prevLoggedIn && prevUser?.email) {
+          state.loggedIn = true;
+          state.user = { ...state.user, email: prevUser.email, name: prevUser.name || state.user.name };
+        }
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+        useKhataStore.getState().setKhataState({ ...state });
+        queryClient.setQueryData(queryKeys.khataState, state);
+        applyTheme(); renderAll(); if (state.loggedIn) enterApp(false);
+      }, ownerId);
+    })();
+    return { unsubscribe: () => handle.current?.unsubscribe?.() };
   }
 
   function updateSyncStatusUI(status) {
@@ -270,12 +328,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
     useKhataStore.getState().setKhataState({ ...state });
     scheduleCloudSave();
+    scheduleStoreListingsSync();
     updateSyncStatusUI(isSupabaseConfigured() && !isCloudTableMissing() ? 'syncing' : 'idle');
   }
 
   function showToast(msg, type = 'success') {
     try { if (type === 'error') toast.error(msg); else toast(msg, { icon: type === 'success' ? '✅' : 'ℹ️' }); }
-    catch { const el = document.getElementById('toast'); if (!el) return; el.textContent = msg; el.classList.remove('hidden'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.add('hidden'), 2600); }
+    catch { const el = document.getElementById('toast') as (HTMLElement & { _t?: number }) | null; if (!el) return; el.textContent = msg; el.classList.remove('hidden'); if (el._t) clearTimeout(el._t); el._t = window.setTimeout(() => el.classList.add('hidden'), 2600); }
   }
 
   const modalCloseTimers = new Map<string, number>();
@@ -354,7 +413,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         useKhataStore.getState().setKhataState({ ...state });
         renderAll();
       }
-      supabase.auth.onAuthStateChange((_event, newSession) => {
+      const { data: authListener } = supabase.auth.onAuthStateChange((_event, newSession) => {
         if (newSession?.user) {
           state.loggedIn = true;
           state.user.email = newSession.user.email || state.user.email;
@@ -363,6 +422,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           renderAll();
         }
       });
+      authStateSub = authListener?.subscription || null;
     } catch (err) {
       console.warn('Supabase session check failed:', err?.message || err);
     }
@@ -372,7 +432,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (isSupabaseConfigured() && supabase) {
       try { await supabase.auth.signOut(); } catch (e) { console.warn('Supabase signOut failed:', e); }
     }
-    state.loggedIn = false;
+    resetSupabaseSyncCaches();
+    state = emptyState();
+    useKhataStore.getState().setKhataState({ ...state });
     try { localStorage.removeItem(STORAGE_KEY); } catch {}
     showToast('Logged out');
     window.history.replaceState({}, document.title, '/auth');
@@ -387,9 +449,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
 
   // NAV
-  const SECONDARY_VIEWS = new Set(['observers', 'business', 'stock', 'analytics', 'monitored', 'profile', 'buyers', 'suppliers']);
+  const SECONDARY_VIEWS = new Set(['observers', 'business', 'stock', 'analytics', 'monitored', 'profile', 'customers', 'suppliers']);
   function switchView(view) {
-    if (view === 'buyers' || view === 'suppliers') activePartyKey[view] = null;
+    if (!state.hasBusiness && (view === 'stock' || view === 'customers')) {
+      showToast(`Set up a business to unlock ${view === 'stock' ? 'Stock & Inventory' : 'Customers'}`);
+      openBusinessWizard();
+      return;
+    }
+    if (view === 'customers' || view === 'suppliers') activePartyKey[view] = null;
     currentView = view;
     document.querySelectorAll('.view-section').forEach(s => s.classList.add('hidden'));
     const target = document.getElementById('view-' + view);
@@ -403,11 +470,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     document.getElementById('fab-add')?.classList.toggle('hidden', view !== 'ledger' || ledgerTab === 'all');
     renderAll();
   }
-  function openStockViewFromDrawer() { if (!state.hasBusiness) return; closeDrawer(); switchView('stock'); }
+  function openStockViewFromDrawer() {
+    if (!state.hasBusiness) {
+      showToast('Set up a business to unlock Stock & Inventory');
+      openBusinessWizard();
+      return;
+    }
+    closeDrawer();
+    switchView('stock');
+  }
   function setLedgerTab(tab) {
     if (!state.hasBusiness && tab !== 'in') {
       if (tab === 'out') {
-        showToast('Set up a business to unlock Output entries');
+        showToast('Set up a business to unlock Sell entries');
         openBusinessWizard();
       }
       ledgerTab = 'in';
@@ -436,7 +511,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     openModal('business-wizard-modal');
   }
   function showBusinessWizardStep(step) { document.getElementById('bw-step-1').classList.toggle('hidden', step !== 1); document.getElementById('bw-step-2').classList.toggle('hidden', step !== 2); }
-  function setNoBusinessMode() { state.hasBusiness = false; if (ledgerTab === 'out') ledgerTab = 'in'; if (currentView === 'stock') currentView = 'ledger'; saveState(); closeModal('business-wizard-modal'); renderAll(); showToast('Personal mode active. Output & Stock locked.'); }
+  function setNoBusinessMode() { state.hasBusiness = false; if (ledgerTab === 'out') ledgerTab = 'in'; saveState(); closeModal('business-wizard-modal'); if (currentView === 'stock' || currentView === 'customers') switchView('ledger'); else renderAll(); showToast('Personal mode active. Sell & Stock locked.'); }
   function completeBusinessWizard(e) {
     e.preventDefault();
     state.business.name = (document.getElementById('bw-name') as HTMLInputElement).value.trim();
@@ -458,15 +533,45 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     saveState();
     closeModal('business-wizard-modal');
     renderAll();
-    showToast('Business saved! Output, Stock & Store Finder updated.');
+    showToast('Business saved! Sell, Stock & Store Finder updated.');
   }
-  function openTaxSetupModal() { closeDrawer(); const t = state.tax; document.getElementById('tax-enabled').checked = !!t.enabled; document.getElementById('tax-label').value = t.label || 'GST'; document.getElementById('tax-rate').value = t.rate ?? 18; document.getElementById('tax-mode').value = t.mode || 'exclusive'; document.getElementById('tax-number').value = t.number || ''; toggleTaxFields(); openModal('tax-setup-modal'); }
-  function toggleTaxFields() { const enabled = document.getElementById('tax-enabled').checked; const wrap = document.getElementById('tax-fields-wrap'); wrap.classList.toggle('opacity-50', !enabled); wrap.classList.toggle('pointer-events-none', !enabled); }
-  function saveTaxSetup(e) { e.preventDefault(); state.tax = { enabled: document.getElementById('tax-enabled').checked, label: document.getElementById('tax-label').value.trim() || 'GST', rate: parseFloat(document.getElementById('tax-rate').value) || 0, mode: document.getElementById('tax-mode').value || 'exclusive', number: document.getElementById('tax-number').value.trim().toUpperCase() }; saveState(); closeModal('tax-setup-modal'); renderAll(); showToast(state.tax.enabled ? `${state.tax.label} (${state.tax.rate}%) enabled!` : 'Tax disabled'); }
+  function openTaxSetupModal() {
+    closeDrawer();
+    const t = state.tax;
+    (document.getElementById('tax-enabled') as HTMLInputElement).checked = !!t.enabled;
+    (document.getElementById('tax-label') as HTMLInputElement).value = t.label || 'GST';
+    (document.getElementById('tax-rate') as HTMLInputElement).value = String(t.rate ?? 18);
+    (document.getElementById('tax-mode') as HTMLSelectElement).value = t.mode || 'exclusive';
+    (document.getElementById('tax-number') as HTMLInputElement).value = t.number || '';
+    toggleTaxFields();
+    openModal('tax-setup-modal');
+  }
+  function toggleTaxFields() {
+    const enabled = (document.getElementById('tax-enabled') as HTMLInputElement).checked;
+    const wrap = document.getElementById('tax-fields-wrap');
+    wrap?.classList.toggle('opacity-50', !enabled);
+    wrap?.classList.toggle('pointer-events-none', !enabled);
+  }
+  function saveTaxSetup(e) {
+    e.preventDefault();
+    const rawRate = parseFloat((document.getElementById('tax-rate') as HTMLInputElement).value);
+    const rate = Number.isFinite(rawRate) ? Math.max(0, Math.min(100, rawRate)) : 0;
+    state.tax = {
+      enabled: (document.getElementById('tax-enabled') as HTMLInputElement).checked,
+      label: (document.getElementById('tax-label') as HTMLInputElement).value.trim() || 'GST',
+      rate,
+      mode: (document.getElementById('tax-mode') as HTMLSelectElement).value || 'exclusive',
+      number: (document.getElementById('tax-number') as HTMLInputElement).value.trim().toUpperCase(),
+    };
+    saveState();
+    closeModal('tax-setup-modal');
+    renderAll();
+    showToast(state.tax.enabled ? `${state.tax.label} (${state.tax.rate}%) enabled!` : 'Tax disabled');
+  }
 
   // Cash/ledger sign:
-  // - Regular Input (Purchase / stock in) is money spent -> minus (-)
-  // - Regular Output (Sale / stock out) is money earned -> plus (+)
+  // - Regular Purchase (stock in) is money spent -> minus (-)
+  // - Regular Sell (stock out) is money earned -> plus (+)
   // - Due settlements carry money direction: collect = plus (+), pay = minus (-)
   function getTxLedgerSign(tx: any): 1 | -1 {
     if (tx?.isDueSettlement) {
@@ -477,15 +582,171 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     return tx?.type === 'in' ? -1 : 1;
   }
 
-  function renderDashboardSnapshot() {
+  const formatMonthShort = (ym: string) => {
+    const [y, m] = String(ym || '').split('-').map(Number);
+    if (!y || !m) return ym;
+    return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+  };
+  const formatMonthLong = (ym: string) => {
+    const [y, m] = String(ym || '').split('-').map(Number);
+    if (!y || !m) return ym;
+    return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  };
+  const ensureLedgerPeriod = () => {
     const today = todayISO();
-    const todayIn = state.transactions.filter(t => t.type === 'in' && t.date === today).reduce((s,t)=>s+Number(t.amount||0),0);
-    const todayOut = state.transactions.filter(t => t.type === 'out' && t.date === today).reduce((s,t)=>s+Number(t.amount||0),0);
-    const lowStock = state.products.filter(p => Number(p.qty) <= 5).length;
+    if (!selectedLedgerMonth) selectedLedgerMonth = today.slice(0, 7);
+    if (!selectedLedgerDate || !selectedLedgerDate.startsWith(selectedLedgerMonth)) {
+      selectedLedgerDate = today.startsWith(selectedLedgerMonth) ? today : `${selectedLedgerMonth}-01`;
+    }
+  };
+  const getLedgerMonthOptions = (): string[] => {
+    const today = todayISO();
+    const curY = Number(today.slice(0, 4));
+    const curM = Number(today.slice(5, 7));
+    const set = new Set<string>();
+    // Include current year's months up to December + any month present in transactions
+    for (let m = 1; m <= Math.max(12, curM); m++) {
+      set.add(`${curY}-${String(m).padStart(2, '0')}`);
+    }
+    const txs = Array.isArray(state?.transactions) ? state.transactions : [];
+    let minYear = curY;
+    txs.forEach((t: any) => {
+      const ym = String(t?.date || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        set.add(ym);
+        const ty = Number(ym.slice(0, 4));
+        if (ty >= 1970 && ty < minYear) minYear = ty;
+      }
+    });
+    for (let y = minYear; y < curY; y++) {
+      for (let m = 1; m <= 12; m++) {
+        set.add(`${y}-${String(m).padStart(2, '0')}`);
+      }
+    }
+    if (selectedLedgerMonth) set.add(selectedLedgerMonth);
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  };
+  function setLedgerMonth(ym: string) {
+    if (!/^\d{4}-\d{2}$/.test(ym)) return;
+    selectedLedgerMonth = ym;
+    const today = todayISO();
+    if (today.startsWith(ym)) {
+      selectedLedgerDate = today;
+    } else {
+      const monthDates = (Array.isArray(state?.transactions) ? state.transactions : [])
+        .map((t: any) => String(t?.date || ''))
+        .filter((d: string) => d.startsWith(ym))
+        .sort((a: string, b: string) => b.localeCompare(a));
+      selectedLedgerDate = monthDates[0] || `${ym}-01`;
+    }
+    renderAll();
+  }
+  function setLedgerDate(iso: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+    selectedLedgerDate = iso;
+    selectedLedgerMonth = iso.slice(0, 7);
+    renderAll();
+  }
+  function renderLedgerSelectors() {
+    ensureLedgerPeriod();
+    const today = todayISO();
+    const txs = Array.isArray(state?.transactions) ? state.transactions : [];
+
+    // 1. Month-Year vertical scroll compact rect toggles
+    const monthCounts = new Map<string, number>();
+    const dateCounts = new Map<string, number>();
+    txs.forEach((t: any) => {
+      const d = String(t?.date || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        dateCounts.set(d, (dateCounts.get(d) || 0) + 1);
+        const ym = d.slice(0, 7);
+        monthCounts.set(ym, (monthCounts.get(ym) || 0) + 1);
+      }
+    });
+    const monthListEl = document.getElementById('ledger-month-list');
+    const monthActiveEl = document.getElementById('ledger-month-active');
+    if (monthActiveEl) monthActiveEl.textContent = formatMonthLong(selectedLedgerMonth);
+    if (monthListEl) {
+      const months = getLedgerMonthOptions();
+      monthListEl.innerHTML = months.map((ym) => {
+        const active = ym === selectedLedgerMonth;
+        const count = monthCounts.get(ym) || 0;
+        const isCurrent = ym === today.slice(0, 7);
+        return `
+          <button type="button" data-ledger-month="${escapeHtml(ym)}" onclick="setLedgerMonth(${jsArg(ym)})" class="relative px-1 py-1 rounded-md sm:rounded-lg border text-center transition cursor-pointer ${active ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : isCurrent ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:text-emerald-300' : 'bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/70 dark:border-slate-700 dark:text-slate-200'}">
+            <span class="block text-[9px] sm:text-[10px] font-extrabold leading-none">${escapeHtml(formatMonthShort(ym))}</span>
+            ${count > 0 ? `<span class="absolute top-0.5 right-0.5 w-1 h-1 rounded-full ${active ? 'bg-white' : 'bg-emerald-500'}"></span>` : ''}
+          </button>`;
+      }).join('');
+    }
+
+    // 2. Monthly Snapshot KPIs
+    const monthTxs = txs.filter((t: any) => String(t?.date || '').startsWith(selectedLedgerMonth));
+    const monthIn = monthTxs.filter((t: any) => !t.isDueSettlement && t.type === 'in').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const monthOut = monthTxs.filter((t: any) => !t.isDueSettlement && t.type === 'out').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
+    const monthNet = monthTxs.reduce((s: number, t: any) => s + getTxLedgerSign(t) * Number(t.amount || 0), 0);
+    const setTxt = (id: string, val: string) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setTxt('month-snapshot-label', formatMonthLong(selectedLedgerMonth));
+    setTxt('month-snapshot-count', `${monthTxs.length} ${monthTxs.length === 1 ? 'entry' : 'entries'}`);
+    setTxt('month-kpi-in', formatINR(monthIn));
+    setTxt('month-kpi-out', formatINR(monthOut));
+    const getPendingDueAmount = (t: any) => {
+      if (!t || t.isDueSettlement) return 0;
+      const base = t.creditAmount !== undefined ? Math.max(0, Number(t.creditAmount) || 0) : 0;
+      const settled = Math.max(0, Number(t.settledAmount) || 0);
+      return Math.max(0, Math.round((base - settled) * 100) / 100);
+    };
+    const monthDueCollect = monthTxs.filter((t: any) => t.type === 'out').reduce((s: number, t: any) => s + getPendingDueAmount(t), 0);
+    const monthDuePay = monthTxs.filter((t: any) => t.type === 'in').reduce((s: number, t: any) => s + getPendingDueAmount(t), 0);
+    setTxt('month-due-collect', formatINR(monthDueCollect));
+    setTxt('month-due-pay', formatINR(monthDuePay));
+    const mNetEl = document.getElementById('month-kpi-net');
+    if (mNetEl) {
+      mNetEl.textContent = formatINR(monthNet);
+      mNetEl.className = `text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words ${monthNet < 0 ? 'text-rose-600 dark:text-rose-400' : monthNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
+    }
+
+    // 3. Date vertical scroll compact rect toggles (of selected month)
+    const [yr, mo] = selectedLedgerMonth.split('-').map(Number);
+    const daysInMonth = yr && mo ? new Date(yr, mo, 0).getDate() : 30;
+    const dateListEl = document.getElementById('ledger-date-list');
+    const dateActiveEl = document.getElementById('ledger-date-active');
+    if (dateActiveEl) {
+      dateActiveEl.textContent = selectedLedgerDate === today ? `Today (${selectedLedgerDate})` : formatBillDate(selectedLedgerDate);
+    }
+    if (dateListEl) {
+      const cells: string[] = [];
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dd = String(day).padStart(2, '0');
+        const iso = `${selectedLedgerMonth}-${dd}`;
+        const active = iso === selectedLedgerDate;
+        const isToday = iso === today;
+        const count = dateCounts.get(iso) || 0;
+        const weekday = yr && mo ? new Date(yr, mo - 1, day).toLocaleDateString('en-IN', { weekday: 'short' }).slice(0, 2) : '';
+        cells.push(`
+          <button type="button" data-ledger-date="${iso}" onclick="setLedgerDate('${iso}')" class="relative px-0.5 py-0.5 sm:py-1 rounded-md sm:rounded-lg border text-center leading-tight transition cursor-pointer ${active ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm' : isToday ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:text-emerald-300' : 'bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/70 dark:border-slate-700 dark:text-slate-200'}">
+            <span class="block text-[10px] sm:text-[11px] font-extrabold leading-none">${dd}</span>
+            <span class="block text-[7px] sm:text-[8px] font-bold uppercase opacity-75 leading-none mt-0.5">${weekday}</span>
+            ${count > 0 ? `<span class="absolute top-0.5 right-0.5 w-1 h-1 rounded-full ${active ? 'bg-white' : 'bg-emerald-500'}"></span>` : ''}
+          </button>`);
+      }
+      dateListEl.innerHTML = cells.join('');
+    }
+  }
+
+  function renderDashboardSnapshot() {
+    ensureLedgerPeriod();
+    const today = todayISO();
+    const activeDate = selectedLedgerDate || today;
+    const isToday = activeDate === today;
+    const dayIn = state.transactions.filter(t => !t.isDueSettlement && t.type === 'in' && t.date === activeDate).reduce((s,t)=>s+Number(t.amount||0),0);
+    const dayOut = state.transactions.filter(t => !t.isDueSettlement && t.type === 'out' && t.date === activeDate).reduce((s,t)=>s+Number(t.amount||0),0);
+    const lowStock = state.products.filter(p => p.isActive !== false && isLowStockProduct(p)).length;
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    set('snapshot-date', `Today • ${today}`);
-    set('snap-today-in', formatINR(todayIn));
-    set('snap-today-out', formatINR(todayOut));
+    set('snapshot-title', isToday ? "Today's Snapshot" : 'Day Snapshot');
+    set('snapshot-date', isToday ? `Today • ${activeDate}` : `${formatBillDate(activeDate)} • ${activeDate}`);
+    set('snap-today-in', formatINR(dayIn));
+    set('snap-today-out', formatINR(dayOut));
     set('snap-low-stock', String(lowStock));
     set('snap-total-entries', String(state.transactions.length));
   }
@@ -515,14 +776,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     setTextAll('drawer-business-status', 'data-drawer-business-status', state.hasBusiness ? 'Active' : 'Personal');
     const tabGrid = document.querySelector('#io-tab-nav > div');
     if (tabGrid) {
-      tabGrid.className = `grid ${state.hasBusiness ? 'grid-cols-3' : 'grid-cols-1'} gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80`;
+      tabGrid.className = `grid ${state.hasBusiness ? 'grid-cols-3' : 'grid-cols-1'} gap-0.5 p-0.5 rounded-xl bg-slate-200/80 dark:bg-slate-800/80`;
     }
     const tabAll = document.getElementById('tab-all-btn');
     const tabIn = document.getElementById('tab-in-btn');
     const tabOut = document.getElementById('tab-out-btn');
-    if (tabAll) tabAll.className = `${state.hasBusiness ? 'flex' : 'hidden'} py-2 rounded-xl text-xs font-bold transition items-center justify-center gap-1.5 cursor-pointer ${ledgerTab === 'all' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`;
-    if (tabIn) tabIn.className = `flex py-2 rounded-xl text-xs font-bold transition items-center justify-center gap-1.5 cursor-pointer ${ledgerTab === 'in' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
-    if (tabOut) tabOut.className = `${state.hasBusiness ? 'flex' : 'hidden'} py-2 rounded-xl text-xs font-bold transition items-center justify-center gap-1.5 cursor-pointer ${ledgerTab === 'out' ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500'}`;
+    if (tabAll) tabAll.className = `${state.hasBusiness ? 'flex' : 'hidden'} py-1.5 rounded-lg text-[11px] font-bold transition items-center justify-center gap-1 cursor-pointer ${ledgerTab === 'all' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`;
+    if (tabIn) tabIn.className = `flex py-1.5 rounded-lg text-[11px] font-bold transition items-center justify-center gap-1 cursor-pointer ${ledgerTab === 'in' ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500'}`;
+    if (tabOut) tabOut.className = `${state.hasBusiness ? 'flex' : 'hidden'} py-1.5 rounded-lg text-[11px] font-bold transition items-center justify-center gap-1 cursor-pointer ${ledgerTab === 'out' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
     document.querySelectorAll('[data-io-tab]').forEach((el) => {
       const btn = el as HTMLElement;
       const tab = btn.getAttribute('data-io-tab');
@@ -532,11 +793,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       }
       const active = currentView === 'ledger' && ledgerTab === tab;
       const activeCls = tab === 'in'
-        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+        ? 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
         : tab === 'out'
-          ? 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
           : 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white';
       btn.className = `drawer-btn w-full flex items-center ${tab === 'out' ? 'justify-between' : ''} gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition ${active ? activeCls : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`;
+    });
+    // Sync active highlight on secondary nav buttons.
+    document.querySelectorAll('[data-view]').forEach((el) => {
+      const btn = el as HTMLElement;
+      const v = btn.getAttribute('data-view');
+      if (!v || v === 'ledger' || v === 'customers' || v === 'suppliers' || btn.hasAttribute('data-io-tab') || v === 'business' || v === 'profile') return;
+      const active = currentView === v;
+      btn.classList.toggle('bg-emerald-50', active);
+      btn.classList.toggle('text-emerald-700', active);
+      btn.classList.toggle('dark:bg-emerald-900/30', active);
+      btn.classList.toggle('dark:text-emerald-300', active);
     });
     toggleHiddenAll('drawer-stock-lock', 'data-drawer-stock-lock', state.hasBusiness);
     document.querySelectorAll('[data-view="stock"]').forEach((el) => {
@@ -555,27 +827,39 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const syncPillClass = (enabled: boolean) => `px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${enabled ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'}`;
     const taxPill = document.getElementById('drawer-tax-pill'); if (taxPill) { taxPill.textContent = state.tax.enabled ? `${state.tax.label} ${state.tax.rate}%` : 'Off'; taxPill.className = syncPillClass(state.tax.enabled); }
     document.querySelectorAll('[data-drawer-tax-pill]').forEach((el) => { (el as HTMLElement).textContent = state.tax.enabled ? `${state.tax.label} ${state.tax.rate}%` : 'Off'; (el as HTMLElement).className = syncPillClass(state.tax.enabled); });
-    const fabLabel = document.getElementById('fab-label'); if (fabLabel) fabLabel.textContent = ledgerTab === 'in' ? 'Add Input' : 'Add Output';
+    const fabLabel = document.getElementById('fab-label'); if (fabLabel) fabLabel.textContent = ledgerTab === 'in' ? 'Purchase' : 'Sell';
     const fabBtn = document.getElementById('fab-add');
     if (fabBtn) {
       const fabColor = ledgerTab === 'out'
-        ? 'bg-rose-600 hover:bg-rose-700'
-        : 'bg-emerald-600 hover:bg-emerald-700';
+        ? 'bg-emerald-600 hover:bg-emerald-700'
+        : 'bg-rose-600 hover:bg-rose-700';
       const hideFab = currentView !== 'ledger' || ledgerTab === 'all';
-      fabBtn.className = `${hideFab ? 'hidden' : 'flex'} fixed bottom-5 right-5 z-20 px-4 h-12 rounded-2xl ${fabColor} text-white font-bold text-sm shadow-xl items-center gap-2 transition cursor-pointer`;
+      fabBtn.className = `${hideFab ? 'hidden' : 'flex'} fixed bottom-4 right-4 z-20 px-3.5 h-11 rounded-2xl ${fabColor} text-white font-bold text-xs sm:text-sm shadow-xl items-center gap-1.5 transition cursor-pointer`;
     }
-    const today = todayISO();
-    const todayIn = state.transactions.filter(t => t.type === 'in' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
-    const todayOut = state.transactions.filter(t => t.type === 'out' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
-    const todayNet = state.transactions.filter(t => t.date === today).reduce((s, t) => s + getTxLedgerSign(t) * Number(t.amount || 0), 0);
-    const kIn = document.getElementById('kpi-in'); if (kIn) kIn.textContent = formatINR(todayIn);
-    const kOut = document.getElementById('kpi-out'); if (kOut) kOut.textContent = formatINR(todayOut);
+    ensureLedgerPeriod();
+    renderLedgerSelectors();
+    const activeDate = selectedLedgerDate || todayISO();
+    const dayIn = state.transactions.filter(t => !t.isDueSettlement && t.type === 'in' && t.date === activeDate).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const dayOut = state.transactions.filter(t => !t.isDueSettlement && t.type === 'out' && t.date === activeDate).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const dayNet = state.transactions.filter(t => t.date === activeDate).reduce((s, t) => s + getTxLedgerSign(t) * Number(t.amount || 0), 0);
+    const kIn = document.getElementById('kpi-in'); if (kIn) kIn.textContent = formatINR(dayIn);
+    const kOut = document.getElementById('kpi-out'); if (kOut) kOut.textContent = formatINR(dayOut);
+    const getDayPendingDue = (t: any) => {
+      if (!t || t.isDueSettlement) return 0;
+      const base = t.creditAmount !== undefined ? Math.max(0, Number(t.creditAmount) || 0) : 0;
+      const settled = Math.max(0, Number(t.settledAmount) || 0);
+      return Math.max(0, Math.round((base - settled) * 100) / 100);
+    };
+    const dayDueCollect = state.transactions.filter(t => t.type === 'out' && t.date === activeDate).reduce((s, t) => s + getDayPendingDue(t), 0);
+    const dayDuePay = state.transactions.filter(t => t.type === 'in' && t.date === activeDate).reduce((s, t) => s + getDayPendingDue(t), 0);
+    const dCollectEl = document.getElementById('day-due-collect'); if (dCollectEl) dCollectEl.textContent = formatINR(dayDueCollect);
+    const dPayEl = document.getElementById('day-due-pay'); if (dPayEl) dPayEl.textContent = formatINR(dayDuePay);
     const kNet = document.getElementById('kpi-net');
     if (kNet) {
-      kNet.textContent = formatINR(todayNet);
-      kNet.className = `text-sm sm:text-base font-extrabold mt-0.5 truncate ${todayNet < 0 ? 'text-rose-600 dark:text-rose-400' : todayNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
+      kNet.textContent = formatINR(dayNet);
+      kNet.className = `text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words ${dayNet < 0 ? 'text-rose-600 dark:text-rose-400' : dayNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
     }
-    renderLedger(); renderStock(); renderBusinessProfile(); renderUserProfile(); renderObservers(); renderMonitoredKhatas(); renderParties('buyers'); renderParties('suppliers'); renderDashboardSnapshot();
+    renderLedger(); renderStock(); renderBusinessProfile(); renderUserProfile(); renderObservers(); renderMonitoredKhatas(); renderParties('customers'); renderParties('suppliers'); renderDashboardSnapshot();
   }
 
   function formatTxParticulars(t: any): string {
@@ -608,14 +892,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     withBal.reverse();
 
     const list = withBal.filter(({ tx }) => {
+      if (String(tx.date || '') !== selectedLedgerDate) return false;
       if (ledgerTab !== 'all' && tx.type !== ledgerTab) return false;
       if (!q) return true;
       const part = formatTxParticulars(tx);
       return `${tx.party || ''} ${part} ${tx.notes || ''} ${tx.mode || ''} ${tx.date || ''}`.toLowerCase().includes(q);
     });
     if (!list.length) {
-      const label = ledgerTab === 'in' ? 'input ' : ledgerTab === 'out' ? 'output ' : '';
-      container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No ${label}entries yet. Tap <b>+</b> to add one.</div>`;
+      const label = ledgerTab === 'in' ? 'purchase ' : ledgerTab === 'out' ? 'sell ' : '';
+      container.innerHTML = `<div class="p-6 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No ${label}entries on <b>${escapeHtml(formatBillDate(selectedLedgerDate))}</b>.</div>`;
       return;
     }
     container.innerHTML = list.map(({ tx: t, runningBalance }) => {
@@ -624,22 +909,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const isPlus = getTxLedgerSign(t) > 0;
       const showAllMeta = ledgerTab === 'all';
       return `
-        <div onclick="openTxDetailModal('${t.id}')" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
+        <div onclick="openTxDetailModal(${jsArg(t.id)})" class="p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-2 sm:gap-3">
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 min-w-0">
-              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
-              ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isIn ? 'COLLECTED' : 'PAID'}</span>` : ''}
-              <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
+            <div class="flex items-center gap-1.5 min-w-0">
+              ${showAllMeta && !t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'PURCHASE' : 'SELL'}</span>` : ''}
+              ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isPlus ? 'COLLECTED' : 'PAID'}</span>` : ''}
+              <p class="text-xs sm:text-sm font-bold break-words leading-tight">${escapeHtml(t.party)}</p>
             </div>
-            <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+            <p class="text-[10px] sm:text-[11px] text-slate-500 break-words leading-snug mt-0.5">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div class="text-right">
-              <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
-              ${showAllMeta ? `<p class="text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
+              <p class="whitespace-nowrap text-xs sm:text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
+              ${showAllMeta ? `<p class="text-[9px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap mt-0.5">Bal: <span class="${runningBalance >= 0 ? 'text-slate-700 dark:text-slate-200' : 'text-rose-600 dark:text-rose-400'}">${formatINR(runningBalance)}</span></p>` : ''}
             </div>
-            <button type="button" onclick="event.stopPropagation(); openBillForTx(${jsArg(t.id)})" title="View Bill" aria-label="View bill for this entry" class="w-8 h-8 rounded-xl ${isPlus ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'} flex items-center justify-center shrink-0 transition cursor-pointer">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+            <button type="button" onclick="event.stopPropagation(); openBillForTx(${jsArg(t.id)})" title="View Bill" aria-label="View bill for this entry" class="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl ${isPlus ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'} flex items-center justify-center shrink-0 transition cursor-pointer">
+              <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
             </button>
           </div>
         </div>`;
@@ -773,7 +1058,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
             ${it.isNew ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 shrink-0">NEW</span>` : ''}
-            <p class="text-xs font-bold truncate">${escapeHtml(it.itemName)}</p>
+            <p class="text-xs font-bold break-words">${escapeHtml(it.itemName)}</p>
             <span class="px-1.5 py-0.5 rounded-full text-[8px] font-bold bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 shrink-0">${escapeHtml(packText)}</span>
             ${srcTag ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] font-bold ${it.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'} shrink-0">${escapeHtml(srcTag)}</span>` : ''}
           </div>
@@ -845,7 +1130,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     state.contacts = state.contacts.filter(c => String(c?.email || '').trim().toLowerCase() !== e);
     state.contacts.unshift({ name: n, email: e, createdAt: todayISO() });
   }
-  function upsertParty(name: string, email: string, kind: 'buyers' | 'suppliers') {
+  function upsertParty(name: string, email: string, kind: 'customers' | 'suppliers') {
     const e = String(email || '').trim().toLowerCase();
     if (!isValidEmail(e)) return;
     if (!Array.isArray(state.parties)) state.parties = [];
@@ -905,13 +1190,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (kind === 'registered') {
       statusEl.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800';
       statusEl.innerHTML = `
-        <span class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(text)}</span>
+        <span class="text-xs font-bold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(text)}</span>
         <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 shrink-0">Registered</span>`;
       return;
     }
     statusEl.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800';
     statusEl.innerHTML = `
-      <span class="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">${escapeHtml(text)}</span>
+      <span class="text-xs font-semibold text-slate-700 dark:text-slate-200 break-words">${escapeHtml(text)}</span>
       <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300 shrink-0">Not Registered</span>`;
   }
   async function lookupUserByEmail(email: string): Promise<{ name: string; email: string; isRegistered: boolean }> {
@@ -1044,10 +1329,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <span class="w-7 h-7 rounded-full ${u.isRegistered ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'} text-[11px] font-extrabold flex items-center justify-center shrink-0">${escapeHtml((u.name || u.email).trim().charAt(0).toUpperCase())}</span>
         <span class="min-w-0 flex-1">
           <span class="flex items-center gap-1.5 min-w-0">
-            <span class="block text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(u.name)}</span>
+            <span class="block text-xs font-bold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(u.name)}</span>
             <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${u.isRegistered ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'}">${u.isRegistered ? 'Registered' : 'Not Registered'}</span>
           </span>
-          <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(u.email)}</span>
+          <span class="block text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(u.email)}</span>
         </span>
       </button>`).join('');
     const useTypedRow = showUseTyped ? `
@@ -1055,7 +1340,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <span class="w-7 h-7 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-xs font-extrabold flex items-center justify-center shrink-0">+</span>
         <span class="min-w-0 flex-1">
           <span class="flex items-center gap-1.5 min-w-0">
-            <span class="block text-xs font-bold text-slate-800 dark:text-slate-100 truncate">Use ${escapeHtml(parsed.email)}</span>
+            <span class="block text-xs font-bold text-slate-800 dark:text-slate-100 break-words">Use ${escapeHtml(parsed.email)}</span>
             <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">Not Registered</span>
           </span>
         </span>
@@ -1216,7 +1501,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         ${txModes.map(m => `
           <div class="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
-            <span class="text-xs font-bold text-slate-600 dark:text-slate-300 w-16 shrink-0 truncate">${escapeHtml(m)}</span>
+            <span class="text-xs font-bold text-slate-600 dark:text-slate-300 w-16 shrink-0 break-words">${escapeHtml(m)}</span>
             <input type="number" step="0.01" min="0" value="${txModeAmounts[m] > 0 ? txModeAmounts[m] : ''}" oninput="updateTxModeAmount(${jsArg(m)}, this.value)" placeholder="₹0.00" class="flex-1 min-w-0 px-2 py-1 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
           </div>`).join('')}
       </div>`;
@@ -1246,29 +1531,29 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (typeEl) typeEl.value = modalType;
     const isIn = modalType === 'in';
     const titleEl = document.getElementById('tx-modal-title');
-    if (titleEl) titleEl.textContent = isIn ? 'Add Input (Purchase)' : 'Add Output (Sell)';
+    if (titleEl) titleEl.textContent = isIn ? 'Purchase' : 'Sell';
     const subEl = document.getElementById('tx-modal-subtitle');
     if (subEl) {
       subEl.textContent = isIn ? 'Purchase • stock in (minus in ledger)' : 'Sell • stock out (plus in ledger)';
-      subEl.className = `text-[11px] ${isIn ? 'text-emerald-100' : 'text-rose-100'} mt-0.5`;
+      subEl.className = `text-[11px] ${isIn ? 'text-rose-100' : 'text-emerald-100'} mt-0.5`;
     }
     const partyLabel = document.getElementById('tx-party-label');
-    if (partyLabel) partyLabel.textContent = isIn ? 'Supplier / Purchased From (Gmail / User)' : 'Buyer / Sold To (Gmail / User)';
+    if (partyLabel) partyLabel.textContent = isIn ? 'Supplier / Purchased From (Gmail / User)' : 'Customer / Sold To (Gmail / User)';
     const txHeader = document.getElementById('tx-modal-header');
     if (txHeader) {
-      txHeader.className = `px-5 py-4 bg-gradient-to-r ${isIn ? 'from-emerald-600 to-teal-600' : 'from-rose-600 to-pink-600'} text-white flex items-center justify-between shrink-0`;
+      txHeader.className = `px-5 py-4 bg-gradient-to-r ${isIn ? 'from-rose-600 to-pink-600' : 'from-emerald-600 to-teal-600'} text-white flex items-center justify-between shrink-0`;
     }
     const txSubmit = document.getElementById('tx-submit-btn');
     if (txSubmit) {
-      txSubmit.textContent = isIn ? 'Save Input (Purchase)' : 'Save Output (Sell)';
-      txSubmit.className = `flex-1 py-2.5 rounded-xl ${isIn ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer`;
+      txSubmit.textContent = 'Save';
+      txSubmit.className = `flex-1 py-2.5 rounded-xl ${isIn ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed`;
     }
     const switcher = document.getElementById('tx-type-switcher');
     if (switcher) switcher.className = state.hasBusiness ? 'grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800' : 'hidden';
     const btnIn = document.getElementById('tx-type-btn-in');
     const btnOut = document.getElementById('tx-type-btn-out');
-    if (btnIn) btnIn.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${isIn ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
-    if (btnOut) btnOut.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${!isIn ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
+    if (btnIn) btnIn.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${isIn ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
+    if (btnOut) btnOut.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${!isIn ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
     if (txItems.length > 0) {
       txItems.forEach((it) => {
         const prod: ProductRecord | undefined = it.itemId ? state.products.find((x: ProductRecord) => x.id === it.itemId) : undefined;
@@ -1284,7 +1569,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const modalType: 'in' | 'out' = forceType || (ledgerTab === 'out' ? 'out' : 'in');
     setTxModalType(modalType);
     (document.getElementById('tx-amount') as HTMLInputElement).value = '';
-    (document.getElementById('tx-date') as HTMLInputElement).value = todayISO();
+    (document.getElementById('tx-date') as HTMLInputElement).value = selectedLedgerDate || todayISO();
     (document.getElementById('tx-notes') as HTMLInputElement).value = '';
     const discValEl = document.getElementById('tx-discount-value') as HTMLInputElement | null;
     if (discValEl) discValEl.value = '';
@@ -1294,19 +1579,21 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txItems = [];
     txModes = ['Cash'];
     txModeAmounts = {};
-    txDatedPayments = [{ date: todayISO(), mode: 'Cash', amount: 0 }];
+    txDatedPayments = [{ date: selectedLedgerDate || todayISO(), mode: 'Cash', amount: 0 }];
     renderTxItems();
     renderTxDatedPayments();
     syncTxAmount();
     openModal('tx-modal');
     setTimeout(() => (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus(), 50);
   }
+  let txSubmitting = false;
   async function submitTx(e) {
     e.preventDefault();
+    if (txSubmitting) return;
     const type = (document.getElementById('tx-type') as HTMLInputElement).value === 'out' ? 'out' : 'in';
     const validItems = txItems.filter(it => (it.itemId || it.isNew) && it.itemName && Number(it.qty) > 0).map(it => ({ ...it, qty: Number(it.qty), price: Math.max(0, Number(it.price) || 0) }));
-    if (txItems.length > 0 && validItems.length === 0) {
-      showToast('Enter a valid quantity (> 0) for selected items or remove them', 'error');
+    if (txItems.length > 0 && validItems.length !== txItems.length) {
+      showToast('Enter a valid quantity (> 0) for all selected items or remove invalid rows', 'error');
       return;
     }
     const itemsTotal = validItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
@@ -1345,13 +1632,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     const date = (document.getElementById('tx-date') as HTMLInputElement).value || todayISO();
     hideUserSuggestions('tx');
-    const resolved = await resolveUserEmailField({
-      emailInputId: 'tx-party-email',
-      nameInputId: 'tx-party',
-      registeredInputId: 'tx-party-registered',
-      statusId: 'tx-party-status',
-      excludeSelf: true,
-    });
+    const submitBtn = document.getElementById('tx-submit-btn') as HTMLButtonElement | null;
+    txSubmitting = true;
+    if (submitBtn) submitBtn.disabled = true;
+    let resolved: Awaited<ReturnType<typeof resolveUserEmailField>>;
+    try {
+      resolved = await resolveUserEmailField({
+        emailInputId: 'tx-party-email',
+        nameInputId: 'tx-party',
+        registeredInputId: 'tx-party-registered',
+        statusId: 'tx-party-status',
+        excludeSelf: true,
+      });
+    } finally {
+      txSubmitting = false;
+      if (submitBtn) submitBtn.disabled = false;
+    }
     if (!resolved.ok || !resolved.name || !resolved.email) {
       if (resolved.error) showToast(resolved.error, 'error');
       (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus();
@@ -1361,7 +1657,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const partyEmail = resolved.email;
     const partyRegistered = Boolean(resolved.isRegistered);
     if (!partyRegistered) upsertContact(party, partyEmail);
-    upsertParty(party && party !== partyEmail ? party : nameFromEmail(partyEmail), partyEmail, type === 'in' ? 'suppliers' : 'buyers');
+    upsertParty(party && party !== partyEmail ? party : nameFromEmail(partyEmail), partyEmail, type === 'in' ? 'suppliers' : 'customers');
     const selectedModes = txModes.length ? [...txModes] : ['Cash'];
     const splitPayments = selectedModes
       .map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }))
@@ -1379,7 +1675,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const modes = Array.from(new Set(payments.map(p => p.mode)));
     const mode = modes.join(', ');
     const notes = (document.getElementById('tx-notes') as HTMLInputElement).value.trim();
-    const isInTx = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    const txId = uid();
     let newProductsAdded = 0;
     let batchesCreated = 0;
     let shortfallItems = 0;
@@ -1433,7 +1729,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             expiryDate: it.expiryDate || '',
             supplierEmail: partyEmail,
             supplierName: party,
-            sourceTxId: '',
+            sourceTxId: txId,
             purchaseRate: it.price,
             sellingRate: it.sellingRate !== undefined ? it.sellingRate : p.sellingRate,
             mrp: it.mrp,
@@ -1456,6 +1752,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         const sale = applyBatchSale(p, it.qty, {
           date,
           party,
+          txId,
           sellingRate: it.price,
         });
         if (sale.shortfall > 0.0005) shortfallItems += 1;
@@ -1476,10 +1773,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       }
       return { itemId: it.itemId || '', itemName: it.itemName, unit: it.unit || 'pcs', price: it.price, qty: it.qty };
     });
-    void isInTx;
     const first = savedItems[0];
     const tx = {
-      id: uid(),
+      id: txId,
       createdAt: new Date().toISOString(),
       type,
       amount,
@@ -1501,6 +1797,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     };
     ensureBillRecord(tx, state);
     state.transactions.unshift(tx);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      selectedLedgerDate = date;
+      selectedLedgerMonth = date.slice(0, 7);
+    }
     txItems = [];
     txModes = ['Cash'];
     txModeAmounts = {};
@@ -1520,8 +1820,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const badgeEl = document.getElementById('txd-type-badge');
     if (badgeEl) {
       badgeEl.textContent = t.isDueSettlement
-        ? (t.type === 'in' ? 'Input • Due Collected' : 'Output • Due Paid')
-        : (t.type === 'in' ? 'Input (Purchase)' : 'Output (Sale)');
+        ? (getTxLedgerSign(t) > 0 ? 'Due Collected' : 'Due Paid')
+        : (t.type === 'in' ? 'Purchase' : 'Sell');
       badgeEl.className = `text-[11px] font-semibold ${getTxLedgerSign(t) > 0 ? 'text-emerald-600' : 'text-rose-600'}`;
     }
     document.getElementById('txd-amount').textContent = formatINR(t.amount);
@@ -1560,7 +1860,57 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     document.getElementById('txd-notes').textContent = t.notes || '—';
     openModal('tx-detail-modal');
   }
-  function deleteCurrentTx() { state.transactions = state.transactions.filter(t => t.id !== currentDetailTxId); recalculateSettlements(); saveState(); closeModal('tx-detail-modal'); renderAll(); showToast('Entry deleted'); }
+  function deleteCurrentTx() {
+    const t = state.transactions.find(x => x.id === currentDetailTxId);
+    if (!t) return;
+    const referencedBySettlement = state.transactions.some(
+      (x: any) => Array.isArray(x?.allocations) && x.allocations.some((a: any) => a?.txId === t.id),
+    );
+    const referencedByBill = (Array.isArray(state.bills) ? state.bills : []).some(
+      (b: any) => Array.isArray(b?.bill?.transactions) && b.bill.transactions.some((ln: any) => ln?.txId === t.id),
+    );
+    const warnings: string[] = [];
+    if (referencedBySettlement) warnings.push('linked due settlement(s)');
+    if (referencedByBill) warnings.push('saved combined bill(s)');
+    const confirmMsg = warnings.length
+      ? `Delete this entry? It is referenced by ${warnings.join(' and ')}. Stock & batch balances will be reversed.`
+      : 'Delete this entry? Any associated stock/batch changes will be reversed.';
+    if (!window.confirm(confirmMsg)) return;
+
+    // Reverse stock & batch mutations linked to this transaction.
+    const items = Array.isArray(t.items) ? t.items : [];
+    items.forEach((it: any) => {
+      const p: ProductRecord | undefined = state.products.find((x: ProductRecord) => x.id === it?.itemId);
+      if (!p) return;
+      if (t.type === 'in' && !t.isDueSettlement) {
+        const batchIdx = (p.batches || []).findIndex(
+          (b) => (it.batchId && b.id === it.batchId) || (b.sourceTxId && b.sourceTxId === t.id),
+        );
+        if (batchIdx >= 0) {
+          p.batches.splice(batchIdx, 1);
+        }
+        p.stockHistory = (p.stockHistory || []).filter((h: any) => !(h.txId === t.id && (!it.batchId || h.batchId === it.batchId)));
+      } else if (t.type === 'out' && !t.isDueSettlement) {
+        const allocs = Array.isArray(it.batchAllocations) ? it.batchAllocations : [];
+        allocs.forEach((a: any) => {
+          const batch = (p.batches || []).find((b) => b.id === a?.batchId);
+          if (batch) {
+            batch.remainingQty = Math.round((Number(batch.remainingQty || 0) + Number(a.qty || 0)) * 1000) / 1000;
+            if (batch.remainingQty > 0.0005 && batch.status === 'depleted') batch.status = 'active';
+          }
+        });
+        p.stockHistory = (p.stockHistory || []).filter((h: any) => h.txId !== t.id);
+      }
+      recomputeProductAggregates(p);
+    });
+
+    state.transactions = state.transactions.filter(x => x.id !== currentDetailTxId);
+    recalculateSettlements();
+    saveState();
+    closeModal('tx-detail-modal');
+    renderAll();
+    showToast('Entry deleted & stock reversed');
+  }
   function showBillInModal(bill: BillSnapshot, billSig: string) {
     currentActiveBill = { bill, billSig };
     const fullUrl = getBillUrl(bill.billId);
@@ -1578,7 +1928,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           : 'Sales Invoice';
     }
     if (badgeEl) {
-      badgeEl.textContent = isMixed ? 'Mixed' : isIn ? 'Input' : 'Output';
+      badgeEl.textContent = isMixed ? 'Mixed' : isIn ? 'Purchase' : 'Sell';
       badgeEl.className = `px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider shrink-0 ${
         isMixed
           ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -1622,6 +1972,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
   function deleteSavedBill(billId: string) {
     if (!Array.isArray(state.bills)) return;
+    if (!window.confirm('Delete this saved combined bill?')) return;
     state.bills = state.bills.filter((b: any) => b?.billId !== billId && b?.id !== billId);
     saveState();
     renderAll();
@@ -1662,25 +2013,26 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       listEl.innerHTML = candidates.map((t: any) => {
         const checked = multiBillSelectedIds.has(String(t.id));
         const isIn = t.type === 'in';
-        const title = formatTxParticulars(t) || (t.isDueSettlement ? 'Due Settlement' : (isIn ? 'Payment Received' : 'Payment Given'));
+        const isPlus = getTxLedgerSign(t) > 0;
+        const title = formatTxParticulars(t) || (t.isDueSettlement ? (isPlus ? 'Due Collected' : 'Due Paid') : (isIn ? 'Purchase' : 'Sell'));
         return `
           <label class="flex items-start gap-2.5 p-2.5 rounded-xl border ${checked ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/25 dark:border-emerald-700' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'} hover:border-emerald-300 cursor-pointer transition">
             <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleMultiBillTx(${jsArg(t.id)})" class="mt-0.5 w-4 h-4 rounded accent-emerald-600 shrink-0" />
             <span class="min-w-0 flex-1">
               <span class="flex items-center gap-1.5 min-w-0">
-                <span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold shrink-0 ${isIn ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
-                <span class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(title)}</span>
+                <span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold shrink-0 ${isPlus ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}">${t.isDueSettlement ? (isPlus ? 'COLLECTED' : 'PAID') : (isIn ? 'PURCHASE' : 'SELL')}</span>
+                <span class="text-xs font-bold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(title)}</span>
               </span>
-              <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">${escapeHtml(formatBillDate(t.date))} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}</span>
+              <span class="block text-[10px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(formatBillDate(t.date))} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}</span>
             </span>
-            <span class="text-xs font-extrabold whitespace-nowrap shrink-0 ${isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isIn ? '+' : '-'}${formatINR(t.amount)}</span>
+            <span class="text-xs font-extrabold whitespace-nowrap shrink-0 ${isPlus ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</span>
           </label>`;
       }).join('');
     }
     const selected = candidates.filter((t: any) => multiBillSelectedIds.has(String(t.id)));
     const totalIn = selected.filter((t: any) => t.type === 'in').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
     const totalOut = selected.filter((t: any) => t.type === 'out').reduce((s: number, t: any) => s + Number(t.amount || 0), 0);
-    const net = totalIn - totalOut;
+    const net = totalOut - totalIn;
     const dates = selected.map((t: any) => String(t.date || '')).filter(Boolean).sort();
     const rangeText = dates.length > 1 && dates[0] !== dates[dates.length - 1]
       ? `${formatBillDate(dates[0])} – ${formatBillDate(dates[dates.length - 1])}`
@@ -1690,9 +2042,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (summaryEl) {
       summaryEl.innerHTML = selected.length
         ? `<div class="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400"><span>Period</span><span class="font-bold text-slate-700 dark:text-slate-200">${escapeHtml(rangeText)}</span></div>
-           ${totalIn > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-emerald-700 dark:text-emerald-400 font-semibold">Total Received</span><span class="font-bold text-emerald-700 dark:text-emerald-400">+${formatINR(totalIn)}</span></div>` : ''}
-           ${totalOut > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-rose-700 dark:text-rose-400 font-semibold">Total Given</span><span class="font-bold text-rose-700 dark:text-rose-400">-${formatINR(totalOut)}</span></div>` : ''}
-           ${totalIn > 0 && totalOut > 0 ? `<div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700"><span class="font-extrabold">Net (${net >= 0 ? 'Received' : 'Given'})</span><span class="font-extrabold text-sm">${formatINR(Math.abs(net))}</span></div>` : ''}`
+           ${totalIn > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-rose-700 dark:text-rose-400 font-semibold">Total Purchase</span><span class="font-bold text-rose-700 dark:text-rose-400">-${formatINR(totalIn)}</span></div>` : ''}
+           ${totalOut > 0 ? `<div class="flex items-center justify-between gap-2"><span class="text-emerald-700 dark:text-emerald-400 font-semibold">Total Sell</span><span class="font-bold text-emerald-700 dark:text-emerald-400">+${formatINR(totalOut)}</span></div>` : ''}
+           ${totalIn > 0 && totalOut > 0 ? `<div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700"><span class="font-extrabold">Net (${net >= 0 ? 'Sell' : 'Purchase'})</span><span class="font-extrabold text-sm">${net > 0 ? '+' : net < 0 ? '-' : ''}${formatINR(Math.abs(net))}</span></div>` : ''}`
         : `<p class="text-[11px] text-slate-400 text-center">Select one or more transactions above to generate a combined bill.</p>`;
     }
   }
@@ -1779,13 +2131,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const { grandTotal, isMixed, totalIn, totalOut, netBalance } = getBillTotals(bill);
     const multi = isMultiBill(bill);
     const lineItems = multi
-      ? (bill.transactions || []).map((ln) => `• ${formatBillDate(ln.date)} [${ln.type === 'in' ? 'IN' : 'OUT'}] ${ln.particulars || 'Entry'} = ${formatINR(ln.amount)}`).join('\n')
+      ? (bill.transactions || []).map((ln) => `• ${formatBillDate(ln.date)} [${ln.type === 'in' ? 'PURCHASE' : 'SELL'}] ${ln.particulars || 'Entry'} = ${formatINR(ln.amount)}`).join('\n')
       : (bill.items.length
           ? bill.items.map(it => `• ${it.itemName} × ${it.qty} = ${formatINR(Number(it.price || 0) * Number(it.qty || 0))}`).join('\n')
-          : `• General ${bill.type === 'in' ? 'Receipt' : 'Payment'} = ${formatINR(bill.amount)}`);
+          : `• General ${bill.type === 'in' ? 'Purchase' : 'Sell'} = ${formatINR(bill.amount)}`);
     const paymentLines = Array.isArray(bill.payments) && bill.payments.some((p) => Boolean(p.date))
       ? bill.payments.filter((p) => Number(p.amount) > 0).map((p) => `${p.mode}${p.date ? ` (${formatBillDate(p.date)})` : ''}: ${formatINR(p.amount)}`).join(', ')
       : (bill.mode || 'Cash');
+    const taxLine = bill.tax?.enabled && Number(bill.tax.rate) > 0
+      ? (bill.tax.mode === 'exclusive'
+          ? `${bill.tax.label} (${bill.tax.rate}%): ${formatINR(bill.amount * (Number(bill.tax.rate) / 100))}`
+          : `Includes ${bill.tax.label} (${bill.tax.rate}%)`)
+      : '';
     const text = [
       `*${bill.business.name || 'Denapawna'}*`,
       bill.business.address || '',
@@ -1799,11 +2156,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       lineItems,
       '',
       ...(isMixed
-        ? [`Total Received: +${formatINR(totalIn)}`, `Total Given: -${formatINR(totalOut)}`, `Net (${netBalance >= 0 ? 'Received' : 'Given'}): *${formatINR(grandTotal)}*`]
+        ? [`Total Purchase: -${formatINR(totalIn)}`, `Total Sell: +${formatINR(totalOut)}`, `Net (${netBalance >= 0 ? 'Sell' : 'Purchase'}): *${netBalance > 0 ? '+' : netBalance < 0 ? '-' : ''}${formatINR(grandTotal)}*`]
         : [
             ...(bill.discount && Number(bill.discount.amount) > 0
               ? [`Subtotal: ${formatINR(bill.subtotal ?? (bill.amount + bill.discount.amount))}`, `Discount${bill.discount.type === 'percent' ? ` (${bill.discount.value}%)` : ''}: -${formatINR(bill.discount.amount)}`]
               : []),
+            taxLine,
             `Total: *${formatINR(grandTotal)}*`,
           ]),
       bill.notes ? `Note: ${bill.notes}` : '',
@@ -1813,6 +2171,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     ].filter((line, i, arr) => !(line === '' && arr[i - 1] === '')).join('\n');
     if (navigator.share) {
       navigator.share({ title: `Receipt #${getInvoiceNumber(bill)}`, text, url: fullUrl }).catch(() => {});
+    } else if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => showToast('Bill text & verification link copied!'))
+        .catch(() => showToast('Could not copy bill text', 'error'));
     } else {
       const ta = document.createElement('textarea');
       ta.value = text;
@@ -1899,14 +2261,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (qtyEl) qtyEl.value = '1';
     const expEl = document.getElementById('ip-new-expiry') as HTMLInputElement | null;
     if (expEl) expEl.value = '';
+    const unitEl = document.getElementById('ip-new-unit') as HTMLSelectElement | null;
+    if (unitEl) unitEl.value = 'pcs';
+    const packUnitEl = document.getElementById('ip-new-pack-unit') as HTMLSelectElement | null;
+    if (packUnitEl) packUnitEl.value = 'pouch';
     setPickerNewSourceType('local');
     setPickerNewPackagingType('loose');
     const hintEl = document.getElementById('ip-new-hint');
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
     if (hintEl) {
       hintEl.textContent = isIn
-        ? 'Creates a unique product + opening batch automatically when you save this Purchase (Input).'
-        : 'Creates a unique product in Stock (qty 0) when you save this Sale (Output).';
+        ? 'Creates a unique product + opening batch automatically when you save this Purchase.'
+        : 'Creates a unique product in Stock (qty 0) when you save this Sell.';
     }
     form.classList.remove('hidden');
     setTimeout(() => (nameEl?.value ? purEl : nameEl)?.focus(), 40);
@@ -1945,9 +2311,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       name, sourceType, manufacturer, packagingType, baseUnit, packSize, packUnit,
     });
     if (existingProd) {
+      const resolvedSellRate = sellRaw !== '' ? sellingRate : Number(existingProd.sellingRate ?? existingProd.price ?? sellingRate);
+      const resolvedActiveRate = isIn ? purchaseRate : resolvedSellRate;
       const inTx = txItems.find(it => it.itemId === existingProd.id);
-      if (inTx) { inTx.qty = Number(inTx.qty || 0) + qty; inTx.price = activeRate; inTx.purchaseRate = purchaseRate; inTx.sellingRate = sellingRate; inTx.expiryDate = expiryDate; }
-      else txItems.push({ itemId: existingProd.id, itemName: existingProd.name, unit: existingProd.unit, price: activeRate, purchaseRate, sellingRate, expiryDate, qty });
+      if (inTx) { inTx.qty = Number(inTx.qty || 0) + qty; inTx.price = resolvedActiveRate; inTx.purchaseRate = purchaseRate; inTx.sellingRate = resolvedSellRate; inTx.expiryDate = expiryDate; }
+      else txItems.push({ itemId: existingProd.id, itemName: existingProd.name, unit: existingProd.unit, price: resolvedActiveRate, purchaseRate, sellingRate: resolvedSellRate, expiryDate, qty });
       showToast(`Matched existing "${existingProd.name}" (${existingProd.sku}) — batch will be added`);
     } else {
       txItems.push({
@@ -1991,7 +2359,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const addNewBtn = rawQ && !exactExists
       ? `<button type="button" onclick="openNewItemInPicker(${jsArg(rawQ)})" class="w-full p-3 rounded-2xl border border-dashed border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 text-left flex items-center justify-between gap-2 transition cursor-pointer">
            <span class="min-w-0">
-             <span class="block text-sm font-bold text-emerald-700 dark:text-emerald-300 truncate">+ Add &ldquo;${escapeHtml(rawQ)}&rdquo; as new item</span>
+             <span class="block text-sm font-bold text-emerald-700 dark:text-emerald-300 break-words">+ Add &ldquo;${escapeHtml(rawQ)}&rdquo; as new item</span>
              <span class="block text-[10px] text-emerald-600/80 dark:text-emerald-400/80">Set loose/packaged, company/local, pack size &amp; rates</span>
            </span>
            <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-600 text-white shrink-0">NEW</span>
@@ -2003,10 +2371,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         const displayRate = isIn ? (p.purchaseRate || p.avgPurchaseRate || p.sellingRate) : p.sellingRate;
         const srcBadge = p.sourceType === 'company' ? p.manufacturer : 'Local';
         return `
-            <button type="button" onclick="selectPickerItem('${p.id}')" class="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-left flex items-center justify-between gap-2 transition cursor-pointer">
+            <button type="button" onclick="selectPickerItem(${jsArg(p.id)})" class="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-left flex items-center justify-between gap-2 transition cursor-pointer">
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  <p class="text-sm font-bold truncate">${escapeHtml(p.name)}</p>
+                  <p class="text-sm font-bold break-words">${escapeHtml(p.name)}</p>
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(formatPackSummary(p))}</span>
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcBadge)}</span>
                 </div>
@@ -2078,23 +2446,23 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcLabel)}</span>
                 ${isLow ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/50 text-rose-600">Low Stock</span>` : ''}
               </div>
-              <h3 class="text-sm font-extrabold mt-1.5 truncate">${escapeHtml(p.name)}</h3>
-              <p class="text-[10px] font-mono text-slate-400 truncate">${escapeHtml(p.sku)}${p.barcode ? ` • ${escapeHtml(p.barcode)}` : ''}${activeBatches > 0 ? ` • ${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'}` : ''}</p>
+              <h3 class="text-sm font-extrabold mt-1.5 break-words">${escapeHtml(p.name)}</h3>
+              <p class="text-[10px] font-mono text-slate-400 break-words">${escapeHtml(p.sku)}${p.barcode ? ` • ${escapeHtml(p.barcode)}` : ''}${activeBatches > 0 ? ` • ${activeBatches} ${activeBatches === 1 ? 'batch' : 'batches'}` : ''}</p>
             </div>
-            <button type="button" onclick="openProductModal('${p.id}')" title="Edit product" aria-label="Edit product" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition cursor-pointer"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
+            <button type="button" onclick="openProductModal(${jsArg(p.id)})" title="Edit product" aria-label="Edit product" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition cursor-pointer"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
           </div>
           <div class="grid grid-cols-3 gap-1.5">
-            <div class="p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"><p class="text-[9px] font-bold text-emerald-700 dark:text-emerald-400">Purchase</p><p class="text-xs font-extrabold truncate">${formatINR(p.purchaseRate || p.avgPurchaseRate)}</p></div>
-            <div class="p-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30"><p class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">Selling</p><p class="text-xs font-extrabold truncate">${formatINR(p.sellingRate)}</p></div>
-            <div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800/70"><p class="text-[9px] font-bold text-slate-500">Available</p><p class="text-xs font-extrabold truncate">${p.qty} <span class="text-[9px] font-semibold text-slate-500">${escapeHtml(p.unit)}</span></p></div>
+            <div class="p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"><p class="text-[9px] font-bold text-emerald-700 dark:text-emerald-400">Purchase</p><p class="text-xs font-extrabold break-words">${formatINR(p.purchaseRate || p.avgPurchaseRate)}</p></div>
+            <div class="p-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30"><p class="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">Selling</p><p class="text-xs font-extrabold break-words">${formatINR(p.sellingRate)}</p></div>
+            <div class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800/70"><p class="text-[9px] font-bold text-slate-500">Available</p><p class="text-xs font-extrabold break-words">${p.qty} <span class="text-[9px] font-semibold text-slate-500">${escapeHtml(p.unit)}</span></p></div>
           </div>
           <div class="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 px-0.5">
             <span>Stock value: <b class="text-slate-700 dark:text-slate-200">${formatINR(p.stockValue)}</b></span>
             ${p.mrp > 0 ? `<span>MRP: <b>${formatINR(p.mrp)}</b></span>` : ''}
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <button type="button" onclick="openRateModal('${p.id}')" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition cursor-pointer">Rate</button>
-            <button type="button" onclick="openStockLedgerModal('${p.id}')" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition cursor-pointer">Batches &amp; Ledger</button>
+            <button type="button" onclick="openRateModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition cursor-pointer">Rate</button>
+            <button type="button" onclick="openStockLedgerModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition cursor-pointer">Batches</button>
           </div>
         </div>`;
     }).join('');
@@ -2144,8 +2512,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const code = String(raw || '').trim();
     if (!code) return;
     if (target === 'product') {
-      const barcodeInput = document.getElementById('prod-barcode') as HTMLInputElement | null;
-      if (barcodeInput) barcodeInput.value = code;
       const editId = String((document.getElementById('prod-edit-id') as HTMLInputElement | null)?.value || '').trim();
       const existing = (state.products as ProductRecord[]).find(
         p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase() && p.id !== editId,
@@ -2153,6 +2519,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       if (existing) {
         showToast(`Barcode already linked to "${existing.name}" (${existing.sku})`, 'error');
       } else {
+        const barcodeInput = document.getElementById('prod-barcode') as HTMLInputElement | null;
+        if (barcodeInput) barcodeInput.value = code;
         showToast(`Barcode scanned: ${code}`);
       }
       return;
@@ -2190,6 +2558,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (editId) {
       const p: ProductRecord | undefined = state.products.find(x => x.id === editId);
       if (!p) return;
+      if (p.category && !catOptions.includes(p.category)) {
+        catSel.innerHTML = [p.category, ...catOptions].map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      }
       document.getElementById('prod-modal-title')!.textContent = 'Edit Product';
       setVal('prod-name', p.name);
       setVal('prod-manufacturer', p.manufacturer || '');
@@ -2256,6 +2627,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (editId) {
       const p: ProductRecord | undefined = state.products.find(x => x.id === editId);
       if (p) {
+        const others = (state.products as ProductRecord[]).filter(x => x.id !== editId);
+        const dup = findMatchingProduct(others, { name, sku, barcode, sourceType, manufacturer, packagingType, baseUnit, packSize, packUnit });
+        if (dup) {
+          showToast(`Another product already matches (${dup.name} • ${dup.sku})`, 'error');
+          return;
+        }
         p.name = name;
         p.sourceType = sourceType;
         p.manufacturer = manufacturer;
@@ -2336,7 +2713,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const count = state.products.filter(p => p.category === c).length;
       return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <p class="text-xs font-bold truncate">${escapeHtml(c)}</p>
+          <p class="text-xs font-bold break-words">${escapeHtml(c)}</p>
           <p class="text-[10px] text-slate-400">${count} ${count === 1 ? 'product' : 'products'}</p>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
@@ -2447,12 +2824,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!p) return;
     const newPurchaseRate = Math.max(0, parseFloat((document.getElementById('rate-purchase-input') as HTMLInputElement).value) || 0);
     const newSellingRate = Math.max(0, parseFloat((document.getElementById('rate-new-input') as HTMLInputElement).value) || 0);
+    const prevPurchaseRate = Number(p.purchaseRate || 0);
+    const prevSellingRate = Number(p.sellingRate ?? p.price ?? 0);
     p.purchaseRate = newPurchaseRate;
     p.sellingRate = newSellingRate;
     p.price = newSellingRate;
     p.updatedAt = new Date().toISOString();
-    p.rateHistory = Array.isArray(p.rateHistory) ? p.rateHistory : [];
-    p.rateHistory.unshift({ price: newSellingRate, purchaseRate: newPurchaseRate, date: todayISO() });
+    // Keep active batches aligned when selling rate changes.
+    if (newSellingRate !== prevSellingRate) {
+      (p.batches || []).forEach(b => {
+        if (b.status === 'active') b.sellingRate = newSellingRate;
+      });
+    }
+    if (newPurchaseRate !== prevPurchaseRate || newSellingRate !== prevSellingRate) {
+      p.rateHistory = Array.isArray(p.rateHistory) ? p.rateHistory : [];
+      p.rateHistory.unshift({ price: newSellingRate, purchaseRate: newPurchaseRate, date: todayISO() });
+    }
     recomputeProductAggregates(p);
     saveState();
     renderStock();
@@ -2464,8 +2851,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!p) return;
     currentLedgerProdId = id;
     const hist = p.stockHistory || [];
-    const totalIn = hist.filter(h => h.type === 'in').reduce((s, h) => s + Number(h.qty), 0);
-    const totalOut = hist.filter(h => h.type === 'out').reduce((s, h) => s + Number(h.qty), 0);
+    const totalIn = hist.filter(h => h.type === 'in' || h.type === 'return_in').reduce((s, h) => s + Number(h.qty), 0);
+    const totalOut = hist.filter(h => h.type === 'out' || h.type === 'return_out').reduce((s, h) => s + Number(h.qty), 0);
     const totalAdj = hist.filter(h => h.type === 'adjusted').length;
     document.getElementById('sl-prod-name')!.textContent = p.name;
     document.getElementById('sl-prod-meta')!.textContent = `${p.sku} • ${formatPackSummary(p)} • ${p.sourceType === 'company' ? p.manufacturer : 'Local'}`;
@@ -2496,14 +2883,27 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         : `<p class="text-center text-xs text-slate-400 py-3">No batches yet.</p>`;
     }
     document.getElementById('sl-history-list')!.innerHTML = hist.length ? hist.map(h => {
-      const badge = h.type === 'in' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : h.type === 'out' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300';
-      const label = h.type === 'adjusted' ? `Adjusted (${h.from} → ${h.to})` : `${h.type.toUpperCase()} (${h.qty})`;
-      return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-xs"><div class="min-w-0"><div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badge}">${label}</span>${h.batchCode ? `<span class="font-mono text-[9px] text-slate-400">${escapeHtml(h.batchCode)}</span>` : ''}</div><p class="text-[11px] text-slate-500 mt-1 truncate">${escapeHtml(h.note || '—')}</p></div><span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(h.date)}</span></div>`;
+      const badge = (h.type === 'in' || h.type === 'return_in') ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : (h.type === 'out' || h.type === 'return_out') ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300';
+      const label = h.type === 'adjusted' ? `Adjusted (${escapeHtml(h.from)} → ${escapeHtml(h.to)})` : `${escapeHtml(String(h.type || '').toUpperCase())} (${escapeHtml(h.qty)})`;
+      return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-xs"><div class="min-w-0"><div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badge}">${label}</span>${h.batchCode ? `<span class="font-mono text-[9px] text-slate-400">${escapeHtml(h.batchCode)}</span>` : ''}</div><p class="text-[11px] text-slate-500 mt-1 break-words">${escapeHtml(h.note || '—')}</p></div><span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(h.date)}</span></div>`;
     }).join('') : `<p class="text-center text-xs text-slate-400 py-4">No movements yet.</p>`;
     openModal('stock-ledger-modal');
   }
-  function openAdjustStockModal(id) { const p = state.products.find(x => x.id === id); if (!p) return; currentAdjustProdId = id; document.getElementById('adj-cur-qty').textContent = `${p.qty} ${p.unit}`; document.getElementById('adj-new-qty').value = p.qty; document.getElementById('adj-note').value = ''; updateAdjDiff(); openModal('adjust-stock-modal'); }
-  function updateAdjDiff() { const p = state.products.find(x => x.id === currentAdjustProdId); if (!p) return; const next = parseFloat(document.getElementById('adj-new-qty').value) || 0; const diff = Math.round((next - Number(p.qty)) * 1000) / 1000; document.getElementById('adj-diff-text').textContent = `Difference: ${diff >= 0 ? '+' : ''}${diff} ${p.unit}`; }
+  function openAdjustStockModal(id) {
+    const p = state.products.find(x => x.id === id); if (!p) return;
+    currentAdjustProdId = id;
+    document.getElementById('adj-cur-qty')!.textContent = `${p.qty} ${p.unit}`;
+    (document.getElementById('adj-new-qty') as HTMLInputElement).value = String(p.qty);
+    (document.getElementById('adj-note') as HTMLInputElement).value = '';
+    updateAdjDiff();
+    openModal('adjust-stock-modal');
+  }
+  function updateAdjDiff() {
+    const p = state.products.find(x => x.id === currentAdjustProdId); if (!p) return;
+    const next = parseFloat((document.getElementById('adj-new-qty') as HTMLInputElement).value) || 0;
+    const diff = Math.round((next - Number(p.qty)) * 1000) / 1000;
+    document.getElementById('adj-diff-text')!.textContent = `Difference: ${diff >= 0 ? '+' : ''}${diff} ${p.unit}`;
+  }
   function submitAdjustStock(e) {
     e.preventDefault();
     const p: ProductRecord | undefined = state.products.find(x => x.id === currentAdjustProdId);
@@ -2515,14 +2915,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (diff > 0.0005) {
       addProductBatch(p, {
         purchaseDate: todayISO(),
-        batchCode: `ADJ-${generateBatchCode(todayISO(), p.batches)}`,
+        batchCode: generateBatchCode(todayISO(), p.batches, 'ADJ'),
         purchaseRate: p.avgPurchaseRate || p.purchaseRate || 0,
         sellingRate: p.sellingRate || p.price || 0,
         qty: diff,
         notes: note,
+        skipLog: true,
       });
     } else if (diff < -0.0005) {
-      applyBatchSale(p, Math.abs(diff), { date: todayISO(), party: note });
+      applyBatchSale(p, Math.abs(diff), { date: todayISO(), party: note, skipLog: true });
     }
     p.stockHistory = p.stockHistory || [];
     p.stockHistory.unshift({ type: 'adjusted', qty: diff, from: oldQty, to: newQty, note, date: todayISO() });
@@ -2546,10 +2947,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-start justify-between gap-3">
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <h2 class="text-xl font-extrabold truncate">${escapeHtml(state.hasBusiness ? b.name : 'Personal Khata')}</h2>
+              <h2 class="text-xl font-extrabold break-words">${escapeHtml(state.hasBusiness ? b.name : 'Personal Khata')}</h2>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white shrink-0">${state.hasBusiness ? 'Active' : 'Personal Mode'}</span>
             </div>
-            <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? [b.address, b.city, b.pincode].filter(Boolean).join(' • ') || '—' : 'Set up a business to unlock Output & Stock')}</p>
+            <p class="text-xs text-emerald-100 mt-0.5">${escapeHtml(state.hasBusiness ? [b.address, b.city, b.pincode].filter(Boolean).join(' • ') || '—' : 'Set up a business to unlock Sell & Stock')}</p>
             ${state.hasBusiness && b.mapUrl && /^https?:\/\//i.test(b.mapUrl)
               ? `<a href="${escapeHtml(b.mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white transition">
                   <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><circle cx="12" cy="11" r="3" /></svg>
@@ -2570,11 +2971,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Owner</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(b.ownerName || state.user?.name || '—')}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(b.ownerName || state.user?.name || '—')}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Phone</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(b.phone || '—')}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(b.phone || '—')}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Status</p>
@@ -2592,10 +2993,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             </span>
             <div class="min-w-0">
               <div class="flex items-center gap-2">
-                <h3 class="text-sm font-extrabold truncate">Tax &amp; GST</h3>
+                <h3 class="text-sm font-extrabold break-words">Tax &amp; GST</h3>
                 <span class="px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${taxPillClass}">${taxStatusLabel}</span>
               </div>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">Tax preferences applied to bills &amp; receipts</p>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words">Tax preferences applied to bills &amp; receipts</p>
             </div>
           </div>
           <button type="button" onclick="openTaxSetupModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold shrink-0 transition cursor-pointer">
@@ -2607,19 +3008,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Tax Label</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(t.label || 'GST')}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(t.label || 'GST')}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Rate</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${t.enabled ? `${escapeHtml(t.rate)}%` : 'Off'}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${t.enabled ? `${escapeHtml(t.rate)}%` : 'Off'}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mode</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${t.enabled ? taxModeLabel : '—'}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${t.enabled ? taxModeLabel : '—'}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">GSTIN / Tax No.</p>
-            <p class="text-sm font-mono font-bold mt-0.5 truncate">${escapeHtml(t.number || '—')}</p>
+            <p class="text-sm font-mono font-bold mt-0.5 break-words">${escapeHtml(t.number || '—')}</p>
           </div>
         </div>
       </div>`;
@@ -2706,7 +3107,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             </span>
             <div class="min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
-                <p class="text-xs font-extrabold truncate">${escapeHtml(d.label || 'Unknown Device')}</p>
+                <p class="text-xs font-extrabold break-words">${escapeHtml(d.label || 'Unknown Device')}</p>
                 ${d.isCurrent ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 shrink-0">This device</span>` : ''}
               </div>
               <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">${escapeHtml(d.isCurrent ? 'Active now' : formatRelativeActive(d.lastActive))}</p>
@@ -2724,24 +3125,24 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <div class="w-12 h-12 rounded-2xl bg-white/20 text-white flex items-center justify-center text-lg font-extrabold shrink-0">${escapeHtml(initial)}</div>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
-              <h2 class="text-xl font-extrabold truncate">${escapeHtml(u.name || 'User')}</h2>
+              <h2 class="text-xl font-extrabold break-words">${escapeHtml(u.name || 'User')}</h2>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white shrink-0">Active</span>
             </div>
-            <p class="text-xs text-emerald-100 truncate mt-0.5">${escapeHtml(u.email || '—')}</p>
+            <p class="text-xs text-emerald-100 break-words mt-0.5">${escapeHtml(u.email || '—')}</p>
           </div>
         </div>
         <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Full Name</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(u.name || '—')}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(u.name || '—')}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Email</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(u.email || '—')}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(u.email || '—')}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Phone</p>
-            <p class="text-sm font-bold mt-0.5 truncate">${escapeHtml(u.phone || '—')}</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(u.phone || '—')}</p>
           </div>
         </div>
       </div>
@@ -2760,7 +3161,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             ${qrUrl ? '' : '<span class="text-[10px] font-semibold text-slate-400 text-center">Sign in to<br/>generate QR</span>'}
           </div>
           <div class="min-w-0 flex-1 space-y-2 text-center sm:text-left">
-            <p class="text-sm font-extrabold truncate">${escapeHtml(u.name || 'User')}</p>
+            <p class="text-sm font-extrabold break-words">${escapeHtml(u.name || 'User')}</p>
             <p class="text-xs font-bold text-emerald-700 dark:text-emerald-300 break-all">${escapeHtml(u.email || '—')}</p>
             <p class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">Scan with another Denapawna account to add you to a khata entry or observer list without typing your Gmail.</p>
             <div class="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
@@ -2786,10 +3187,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <span class="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml((scannedUserResult.name || scannedUserResult.email).trim().charAt(0).toUpperCase())}</span>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <p class="text-sm font-bold truncate">${escapeHtml(scannedUserResult.name)}</p>
+              <p class="text-sm font-bold break-words">${escapeHtml(scannedUserResult.name)}</p>
               <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${scannedUserResult.isRegistered ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'}">${scannedUserResult.isRegistered ? 'Registered' : 'Not Registered'}</span>
             </div>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(scannedUserResult.email)}</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(scannedUserResult.email)}</p>
           </div>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -2818,7 +3219,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
 
   // USER QR: SHARE PROFILE IDENTITY & FETCH USERS BY SCANNING
-  function openUserQrScanner() {
+  function openUserQrScanner(target: 'profile' | 'tx' | 'observer' = 'profile') {
+    userQrScanTarget = target;
     window.dispatchEvent(new Event(USER_QR_OPEN_EVENT));
   }
   async function copyUserQrLink() {
@@ -2855,7 +3257,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return;
     }
     openActiveLedgerModal();
-    applySelectedUser('tx', scannedUserResult.name, scannedUserResult.email, scannedUserResult.isRegistered);
+    selectUserSuggestion('tx', scannedUserResult.name, scannedUserResult.email, scannedUserResult.isRegistered);
   }
   function addScannedUserAsObserver() {
     if (!scannedUserResult) return;
@@ -2864,16 +3266,25 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return;
     }
     openObserverModal();
-    applySelectedUser('observer', scannedUserResult.name, scannedUserResult.email, scannedUserResult.isRegistered);
+    selectUserSuggestion('observer', scannedUserResult.name, scannedUserResult.email, scannedUserResult.isRegistered);
   }
   async function handleUserQrScanned(raw: string, parsedEmail: string | null) {
-    const email = parsedEmail ?? parseUserQrValue(raw);
+    const email = parsedEmail || parseUserQrValue(raw);
     if (!email) {
       showToast('That QR code does not contain a Denapawna user.', 'error');
       return;
     }
     await refreshRegisteredProfiles();
     const resolved = await lookupUserByEmail(email);
+    if (userQrScanTarget === 'tx' || userQrScanTarget === 'observer') {
+      if (userQrScanTarget === 'tx' && isSelfEmail(resolved.email)) {
+        showToast('You cannot select yourself for this entry', 'error');
+        return;
+      }
+      selectUserSuggestion(userQrScanTarget, resolved.name, resolved.email, resolved.isRegistered);
+      showToast(`User fetched: ${resolved.name}`);
+      return;
+    }
     scannedUserResult = resolved;
     if (currentView === 'profile') renderUserProfile();
     else switchView('profile');
@@ -2910,8 +3321,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="flex items-center gap-3 min-w-0">
           <div class="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml((o.name || '?').trim().charAt(0).toUpperCase())}</div>
           <div class="min-w-0">
-            <p class="text-sm font-bold truncate">${escapeHtml(o.name)}</p>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${escapeHtml(o.contact)}${o.addedAt ? ` • Added ${escapeHtml(o.addedAt)}` : ''}</p>
+            <p class="text-sm font-bold break-words">${escapeHtml(o.name)}</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(o.contact)}${o.addedAt ? ` • Added ${escapeHtml(o.addedAt)}` : ''}</p>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -2977,7 +3388,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       nameInputId: 'obs-name',
       registeredInputId: 'obs-registered',
       statusId: 'obs-user-status',
-      excludeSelf: false,
+      excludeSelf: true,
     });
     if (!resolved.ok || !resolved.name || !resolved.email) {
       if (resolved.error) showToast(resolved.error, 'error');
@@ -3042,7 +3453,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       transactions: Array.isArray(k.transactions) ? k.transactions : [],
       fromObserver: false,
     }));
-    return [...myLedger, ...sharedFromObservers, ...saved];
+    return [...sharedKhatas, ...myLedger, ...sharedFromObservers, ...saved];
   }
   function openMonitoredKhata(id: string) {
     activeMonitoredKhataId = id;
@@ -3075,8 +3486,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <button type="button" onclick="openMonitoredKhata(${jsArg(k.id)})" class="w-full text-left flex items-center gap-2.5 px-3 py-2 rounded-xl transition cursor-pointer ${active ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}">
             <span class="w-7 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center justify-center text-[11px] font-extrabold shrink-0">${escapeHtml((k.name || '?').trim().charAt(0).toUpperCase())}</span>
             <span class="min-w-0 flex-1">
-              <span class="block text-xs font-bold truncate">${escapeHtml(k.name)}</span>
-              <span class="block text-[10px] text-slate-400 truncate">${escapeHtml(k.ownerName ? `Owner: ${k.ownerName}` : (k.contact || 'Read Only'))}</span>
+              <span class="block text-xs font-bold break-words">${escapeHtml(k.name)}</span>
+              <span class="block text-[10px] text-slate-400 break-words">${escapeHtml(k.ownerName ? `Owner: ${k.ownerName}` : (k.contact || 'Read Only'))}</span>
             </span>
           </button>`;
       }).join('');
@@ -3102,22 +3513,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const tIn = document.getElementById('mon-tab-in-btn');
     const tOut = document.getElementById('mon-tab-out-btn');
     if (tAll) tAll.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'all' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`;
-    if (tIn) tIn.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'in' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
-    if (tOut) tOut.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'out' ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500'}`;
+    if (tIn) tIn.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'in' ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500'}`;
+    if (tOut) tOut.className = `py-2 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${monitoredTab === 'out' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
 
     const today = todayISO();
     const dateEl = document.getElementById('mon-snapshot-date');
     if (dateEl) dateEl.textContent = `Today • ${today}`;
     const txs = selected && Array.isArray(selected.transactions) ? selected.transactions : [];
-    const todayIn = txs.filter(t => t.type === 'in' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
-    const todayOut = txs.filter(t => t.type === 'out' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const todayIn = txs.filter(t => !t.isDueSettlement && t.type === 'in' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const todayOut = txs.filter(t => !t.isDueSettlement && t.type === 'out' && t.date === today).reduce((s, t) => s + Number(t.amount || 0), 0);
     const todayNet = txs.filter(t => t.date === today).reduce((s, t) => s + getTxLedgerSign(t) * Number(t.amount || 0), 0);
     const mIn = document.getElementById('mon-kpi-in'); if (mIn) mIn.textContent = formatINR(todayIn);
     const mOut = document.getElementById('mon-kpi-out'); if (mOut) mOut.textContent = formatINR(todayOut);
     const mNet = document.getElementById('mon-kpi-net');
     if (mNet) {
       mNet.textContent = formatINR(todayNet);
-      mNet.className = `text-sm sm:text-base font-extrabold mt-0.5 truncate ${todayNet < 0 ? 'text-rose-600 dark:text-rose-400' : todayNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
+      mNet.className = `text-xs sm:text-base font-extrabold mt-0.5 break-words ${todayNet < 0 ? 'text-rose-600 dark:text-rose-400' : todayNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
     }
 
     const container = document.getElementById('monitored-list');
@@ -3151,7 +3562,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return `${tx.party || ''} ${part} ${tx.notes || ''} ${tx.mode || ''} ${tx.date || ''}`.toLowerCase().includes(q);
     });
     if (!list.length) {
-      const label = monitoredTab === 'in' ? 'input ' : monitoredTab === 'out' ? 'output ' : '';
+      const label = monitoredTab === 'in' ? 'purchase ' : monitoredTab === 'out' ? 'sell ' : '';
       container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${q ? 'No matching entries.' : `No ${label}entries in this khata yet.`}</div>`;
       return;
     }
@@ -3164,11 +3575,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
-              ${showAllMeta ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>` : ''}
-              ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isIn ? 'COLLECTED' : 'PAID'}</span>` : ''}
-              <p class="text-sm font-bold truncate">${escapeHtml(t.party)}</p>
+              ${showAllMeta && !t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'PURCHASE' : 'SELL'}</span>` : ''}
+              ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isPlus ? 'COLLECTED' : 'PAID'}</span>` : ''}
+              <p class="text-sm font-bold break-words">${escapeHtml(t.party)}</p>
             </div>
-            <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+            <p class="text-[11px] text-slate-500 break-words">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
           <div class="text-right shrink-0">
             <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
@@ -3185,13 +3596,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     showToast('Monitored khata removed');
   }
 
-  // BUYERS & SUPPLIERS (USER-WISE LEDGER, DUES & STATS)
-  type PartyKind = 'buyers' | 'suppliers';
+  // CUSTOMERS & SUPPLIERS (USER-WISE LEDGER, DUES & STATS)
+  type PartyKind = 'customers' | 'suppliers';
   const PARTY_META: Record<PartyKind, {
     title: string; singular: string; totalLabel: string; type: string; badgeActive: string;
     gradient: string; button: string; subtext: string;
   }> = {
-    buyers: { title: 'Buyers', singular: 'Buyer', totalLabel: 'Sold', type: 'out', badgeActive: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300', gradient: 'from-emerald-600 to-teal-600', button: 'bg-emerald-600 hover:bg-emerald-700', subtext: 'text-emerald-100' },
+    customers: { title: 'Customers', singular: 'Customer', totalLabel: 'Sold', type: 'out', badgeActive: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300', gradient: 'from-emerald-600 to-teal-600', button: 'bg-emerald-600 hover:bg-emerald-700', subtext: 'text-emerald-100' },
     suppliers: { title: 'Suppliers', singular: 'Supplier', totalLabel: 'Purchased', type: 'in', badgeActive: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300', gradient: 'from-rose-600 to-pink-600', button: 'bg-rose-600 hover:bg-rose-700', subtext: 'text-rose-100' },
   };
   const normalizePartyText = (v: any) => String(v || '').trim().toLowerCase();
@@ -3228,12 +3639,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       });
     });
     txs.forEach((t: any) => {
-      if (t?.type !== wantedType) return;
+      if (t?.isDueSettlement || t?.type !== wantedType) return;
       const key = resolvePartyKey(t);
       if (!entries.has(key)) entries.set(key, { key, manualName: '', manualNotes: '', manual: false });
     });
     const getTxDueBase = (t: any) => t?.creditAmount !== undefined ? Math.max(0, Number(t.creditAmount) || 0) : Number(t?.amount || 0);
-    const dueType = kind === 'buyers' ? 'out' : 'in';
+    const dueType = kind === 'customers' ? 'out' : 'in';
     txs.forEach((t: any) => {
       if (t?.isDueSettlement || t?.type !== dueType) return;
       if (getTxDueBase(t) - Number(t.settledAmount || 0) <= 0.004) return;
@@ -3242,9 +3653,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     });
     return Array.from(entries.values()).map(info => {
       const allTx = txs.filter((t: any) => resolvePartyKey(t) === info.key);
-      const kindTx = allTx.filter((t: any) => t.type === wantedType);
-      const inTx = allTx.filter((t: any) => t.type === 'in');
-      const outTx = allTx.filter((t: any) => t.type === 'out');
+      const kindTx = allTx.filter((t: any) => !t?.isDueSettlement && t.type === wantedType);
+      const inTx = allTx.filter((t: any) => !t?.isDueSettlement && t.type === 'in');
+      const outTx = allTx.filter((t: any) => !t?.isDueSettlement && t.type === 'out');
       const dated = allTx.filter((t: any) => t.date).sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)));
       const latest = dated[0] || allTx[0];
       const totalIn = sum(inTx);
@@ -3276,7 +3687,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
   // DUE SETTLEMENT (OLDEST DATE FIRST, ONE ENTRY AT A TIME)
   function getPendingDues(kind: PartyKind, key: string) {
-    const dueType = kind === 'buyers' ? 'out' : 'in';
+    const dueType = kind === 'customers' ? 'out' : 'in';
     const txs = Array.isArray(state.transactions) ? state.transactions : [];
     const indexed = txs.map((tx: any, idx: number) => ({ tx, idx }))
       .filter(({ tx }) => !tx?.isDueSettlement && tx?.type === dueType && resolvePartyKey(tx) === key);
@@ -3313,7 +3724,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const wrap = document.getElementById('due-payments-list');
     if (!wrap) return;
     wrap.innerHTML = duePaymentRows.map((row, idx) => `
-      <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-[1fr_auto_auto${duePaymentRows.length > 1 ? '_auto' : ''}] gap-1.5 items-center">
+      <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid ${duePaymentRows.length > 1 ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
         <input type="date" value="${escapeHtml(row.date)}" onchange="updateDuePaymentRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
         <select onchange="updateDuePaymentRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
           ${DUE_PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${row.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
@@ -3323,7 +3734,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       </div>`).join('');
   }
   function addDuePaymentRow() {
-    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'customers';
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
     const pendingTotal = getPendingDues(kind, key).reduce((s, d) => s + d.remaining, 0);
     const rem = Math.max(0, Math.round((pendingTotal - getDuePaymentsTotal()) * 100) / 100);
@@ -3346,7 +3757,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     updateDuePreview();
   }
   function fillFullDueAmount() {
-    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'customers';
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
     const pendingTotal = Math.round(getPendingDues(kind, key).reduce((s, d) => s + d.remaining, 0) * 100) / 100;
     if (pendingTotal > 0) {
@@ -3362,7 +3773,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const pendingTotal = Math.round(dues.reduce((s, e) => s + e.remaining, 0) * 100) / 100;
     if (pendingTotal <= 0.004) { showToast('No pending dues to clear'); return; }
     const meta = PARTY_META[kind];
-    const isCollect = kind === 'buyers';
+    const isCollect = kind === 'customers';
     const set = (id: string, val: string) => { const el = document.getElementById(id); if (el) (el as HTMLInputElement).value = val; };
     set('due-kind', kind);
     set('due-key', key);
@@ -3399,8 +3810,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const preview = document.getElementById('due-preview');
     const submitEl = document.getElementById('due-submit-btn') as HTMLButtonElement | null;
     if (!preview) return;
-    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
-    const isCollect = kind === 'buyers';
+    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'customers';
+    const isCollect = kind === 'customers';
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
     const dues = getPendingDues(kind, key);
     const pendingTotal = Math.round(dues.reduce((s, e) => s + e.remaining, 0) * 100) / 100;
@@ -3437,7 +3848,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           const part = hit ? formatTxParticulars(hit.tx) : '';
           return `
           <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 text-[11px]">
-            <span class="font-semibold text-slate-600 dark:text-slate-300 truncate">${i + 1}. ${escapeHtml(formatBillDate(a.date) || 'No date')}${part ? ` • ${escapeHtml(part)}` : ''} <span class="text-[10px] ${a.full ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-amber-600 dark:text-amber-400'}">${a.full ? '(cleared)' : `(partial of ${formatINR(a.entryAmount)})`}</span></span>
+            <span class="font-semibold text-slate-600 dark:text-slate-300 break-words">${i + 1}. ${escapeHtml(formatBillDate(a.date) || 'No date')}${part ? ` • ${escapeHtml(part)}` : ''} <span class="text-[10px] ${a.full ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-amber-600 dark:text-amber-400'}">${a.full ? '(cleared)' : `(partial of ${formatINR(a.entryAmount)})`}</span></span>
             <span class="font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">${formatINR(a.amount)}</span>
           </div>`;
         }).join('')}
@@ -3447,9 +3858,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <span class="${remainingAfter > 0.004 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}">${formatINR(remainingAfter)}</span>
       </div>`;
   }
+  let dueSubmitting = false;
   async function submitDueSettlement(e: Event) {
     e.preventDefault();
-    const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'buyers';
+    if (dueSubmitting) return;
+    const submitBtn = document.getElementById('due-submit-btn') as HTMLButtonElement | null;
+    dueSubmitting = true;
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const kind = (document.getElementById('due-kind') as HTMLInputElement | null)?.value === 'suppliers' ? 'suppliers' : 'customers';
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
     const partyName = (document.getElementById('due-party-name') as HTMLInputElement | null)?.value.trim() || key;
     const partyEmail = (document.getElementById('due-party-email') as HTMLInputElement | null)?.value.trim() || (key.includes('@') ? key : '');
@@ -3465,7 +3882,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const totalEntered = Math.round(validRows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
     if (totalEntered > pendingTotal + 0.004) { showToast(`Total payments exceed pending dues (${formatINR(pendingTotal)})`, 'error'); return; }
 
-    const isCollect = kind === 'buyers';
+    const isCollect = kind === 'customers';
     // Allocate FIFO per payment date against remaining balances so each payment record is exact.
     const simDues = dues.map(d => ({ ...d }));
     let totalRecorded = 0;
@@ -3504,14 +3921,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     closeModal('due-modal');
     renderAll();
     showToast(`${isCollect ? 'Collected' : 'Paid'} ${formatINR(Math.round(totalRecorded * 100) / 100)} across ${validRows.length} ${validRows.length === 1 ? 'date' : 'dates'} (${totalAllocs} ${totalAllocs === 1 ? 'allocation' : 'allocations'})`);
+    } finally {
+      dueSubmitting = false;
+      if (submitBtn) submitBtn.disabled = false;
+    }
   }
 
   function renderPartyLedgerHtml(kind: PartyKind, party: ReturnType<typeof getPartiesByKind>[number]): string {
     const meta = PARTY_META[kind];
     const wantedType = meta.type;
-    const expectedSettlementKind = kind === 'buyers' ? 'collect' : 'pay';
-    // Buyer ledger shows Output (Sale) entries (+ collected settlements);
-    // Supplier ledger shows Input (Purchase) entries (+ paid settlements).
+    const expectedSettlementKind = kind === 'customers' ? 'collect' : 'pay';
+    // Customer ledger shows Sell entries (+ collected settlements);
+    // Supplier ledger shows Purchase entries (+ paid settlements).
     const filteredTxs = party.txs.filter((tx: any) => {
       if (tx?.isDueSettlement) {
         return tx.settlementKind ? tx.settlementKind === expectedSettlementKind : tx.type !== wantedType;
@@ -3527,14 +3948,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     });
     let running = 0;
     const withBal = indexed.map(({ tx }: any) => {
-      const amt = Number(tx.amount || 0);
-      running += tx.type === wantedType ? amt : -amt;
-      return { tx, runningBalance: running };
+      if (tx?.isDueSettlement) {
+        running -= Math.max(0, Number(tx.amount || 0));
+      } else {
+        const dueBase = tx?.creditAmount !== undefined ? Math.max(0, Number(tx.creditAmount) || 0) : Math.max(0, Number(tx.amount || 0));
+        running += dueBase;
+      }
+      return { tx, runningBalance: Math.round(running * 100) / 100 };
     }).reverse();
-    const avatarCls = kind === 'buyers'
-      ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
-      : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300';
-    const dueType = kind === 'buyers' ? 'out' : 'in';
+    const dueType = kind === 'customers' ? 'out' : 'in';
     const rowsHtml = withBal.length
       ? withBal.map(({ tx: t, runningBalance }: any) => {
           const isIn = t.type === 'in';
@@ -3545,7 +3967,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           const settled = Number(t.settledAmount || 0);
           const pending = Math.max(0, dueBase - settled);
           const dueBadge = t.isDueSettlement
-            ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${kind === 'buyers' ? 'COLLECTED' : 'PAID'}</span>`
+            ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${kind === 'customers' ? 'COLLECTED' : 'PAID'}</span>`
             : isDueEntry
               ? (pending <= 0.004
                 ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">SETTLED</span>`
@@ -3555,16 +3977,16 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               : '';
           const dueMeta = isDueEntry && pending > 0.004 && settled > 0.004 ? ` • Pending: ${formatINR(pending)}` : '';
           const settlementMeta = t.isDueSettlement && Array.isArray(t.allocations) ? ` • Cleared ${t.allocations.length} ${t.allocations.length === 1 ? 'due' : 'dues'}` : '';
-          const rowTitle = part || (t.isDueSettlement ? (kind === 'buyers' ? 'Due Collected' : 'Due Paid') : (isIn ? 'Purchase / Input' : 'Sale / Output'));
+          const rowTitle = part || (t.isDueSettlement ? (kind === 'customers' ? 'Due Collected' : 'Due Paid') : (isIn ? 'Purchase' : 'Sell'));
           return `
             <div onclick="openTxDetailModal(${jsArg(t.id)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'IN' : 'OUT'}</span>
+                  ${!t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'PURCHASE' : 'SELL'}</span>` : ''}
                   ${dueBadge}
-                  <p class="text-sm font-bold truncate">${escapeHtml(rowTitle)}</p>
+                  <p class="text-sm font-bold break-words">${escapeHtml(rowTitle)}</p>
                 </div>
-                <p class="text-[11px] text-slate-500 truncate">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
+                <p class="text-[11px] text-slate-500 break-words">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <div class="text-right">
@@ -3587,7 +4009,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <p class="text-sm font-extrabold mt-0.5">${formatINR(pendingTotal)} <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">${dues.length ? `across ${dues.length} ${dues.length === 1 ? 'entry' : 'entries'} • Oldest: ${escapeHtml(dues[0].date)}` : '• All cleared'}</span></p>
         </div>
         ${pendingTotal > 0.004
-          ? `<button type="button" onclick="openDueModal('${kind}', ${jsArg(party.key)})" class="px-3.5 py-2 rounded-xl ${kind === 'buyers' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0">${kind === 'buyers' ? 'Collect Due' : 'Pay Due'}</button>`
+          ? `<button type="button" onclick="openDueModal('${kind}', ${jsArg(party.key)})" class="px-3.5 py-2 rounded-xl ${kind === 'customers' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0">${kind === 'customers' ? 'Collect Due' : 'Pay Due'}</button>`
           : `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">Cleared</span>`}
       </div>`;
 
@@ -3609,7 +4031,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                   <span class="text-xs font-mono font-extrabold text-emerald-700 dark:text-emerald-400">#${escapeHtml(getInvoiceNumber(b.bill))}</span>
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${count} ${count === 1 ? 'txn' : 'txns'}</span>
                 </div>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">${escapeHtml(formatBillDateRange(b.bill))}${b.bill.notes ? ` • ${escapeHtml(b.bill.notes)}` : ''}</p>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(formatBillDateRange(b.bill))}${b.bill.notes ? ` • ${escapeHtml(b.bill.notes)}` : ''}</p>
               </button>
               <div class="flex items-center gap-2 shrink-0">
                 <div class="text-right">
@@ -3630,14 +4052,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entries</p>
-            <p class="text-sm font-extrabold mt-0.5">${party.entries} <span class="text-[10px] font-semibold text-slate-400">(${party.inCount} in / ${party.outCount} out)</span></p>
+            <p class="text-sm font-extrabold mt-0.5">${party.entries} <span class="text-[10px] font-semibold text-slate-400">(${party.inCount} purchase / ${party.outCount} sell)</span></p>
           </div>
           <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchased (In)</p>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchase</p>
             <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalIn)}</p>
           </div>
           <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Sold (Out)</p>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Sell</p>
             <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalOut)}</p>
           </div>
           <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
@@ -3654,6 +4076,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         </div>
 
         <div class="space-y-2">${rowsHtml}</div>
+        ${savedBillsHtml}
       </div>`;
   }
 
@@ -3681,7 +4104,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (badge) badge.textContent = meta.singular;
     if (sub) sub.textContent = [party.email || 'No Gmail on record', party.lastDate ? `Last: ${party.lastDate}` : '', party.notes].filter(Boolean).join(' • ');
     if (txBtn) txBtn.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm inline-flex items-center justify-center gap-1.5 transition cursor-pointer`;
-    if (txLabel) txLabel.textContent = kind === 'suppliers' ? 'Add Purchase' : 'Add Sell';
+    if (txLabel) txLabel.textContent = kind === 'suppliers' ? 'Purchase' : 'Sell';
     if (body) body.innerHTML = renderPartyLedgerHtml(kind, party);
   }
 
@@ -3696,7 +4119,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     });
     const navBase = 'drawer-btn w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition';
     const navIdle = 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800';
-    const navActive = kind === 'buyers'
+    const navActive = kind === 'customers'
       ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
       : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300';
     document.querySelectorAll(`[data-view="${kind}"]`).forEach(el => {
@@ -3727,24 +4150,24 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!list.length) {
       const hint = q
         ? `No matching ${meta.title.toLowerCase()} found.`
-        : `No ${meta.singular.toLowerCase()}s yet. Tap + Add ${meta.singular} to add one, or ${meta.title} appear here automatically from ${meta.type === 'in' ? 'Input (Purchase)' : 'Output (Sell)'} entries.`;
+        : `No ${meta.singular.toLowerCase()}s yet. Tap + Add ${meta.singular} to add one, or ${meta.title} appear here automatically from ${meta.type === 'in' ? 'Purchase' : 'Sell'} entries.`;
       container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${escapeHtml(hint)}</div>`;
       return;
     }
-    const isBuyers = kind === 'buyers';
-    const avatarCls = isBuyers
+    const isCustomers = kind === 'customers';
+    const avatarCls = isCustomers
       ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white'
       : 'bg-gradient-to-br from-rose-500 to-pink-600 text-white';
-    const amountCls = isBuyers
+    const amountCls = isCustomers
       ? 'text-emerald-600 dark:text-emerald-400'
       : 'text-rose-600 dark:text-rose-400';
-    const accentBorder = isBuyers
+    const accentBorder = isCustomers
       ? 'hover:border-emerald-300 dark:hover:border-emerald-700'
       : 'hover:border-rose-300 dark:hover:border-rose-700';
-    const actionPrimaryCls = isBuyers
+    const actionPrimaryCls = isCustomers
       ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300'
       : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300';
-    const txActionLabel = isBuyers ? 'Add Sell' : 'Add Purchase';
+    const txActionLabel = isCustomers ? 'Sell' : 'Purchase';
 
     container.innerHTML = list.map(p => {
       const pendingDue = getPendingDues(kind, p.key).reduce((s, e) => s + e.remaining, 0);
@@ -3772,11 +4195,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <span class="w-11 h-11 rounded-2xl ${avatarCls} flex items-center justify-center text-sm font-extrabold shadow-sm shrink-0">${escapeHtml(p.name.trim().charAt(0).toUpperCase())}</span>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 min-w-0">
-              <p class="text-sm sm:text-[15px] font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(p.name)}</p>
+              <p class="text-sm sm:text-[15px] font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(p.name)}</p>
               ${statusBadge}
             </div>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">${escapeHtml(metaSub)}${p.lastDate ? ` • ${escapeHtml(p.lastDate)}` : ''}</p>
-            ${p.notes ? `<p class="text-[10px] text-slate-400 dark:text-slate-500 truncate mt-0.5">${escapeHtml(p.notes)}</p>` : ''}
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(metaSub)}${p.lastDate ? ` • ${escapeHtml(p.lastDate)}` : ''}</p>
+            ${p.notes ? `<p class="text-[10px] text-slate-400 dark:text-slate-500 break-words mt-0.5">${escapeHtml(p.notes)}</p>` : ''}
           </div>
           <svg class="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0 mt-1" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
         </div>
@@ -3784,15 +4207,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         <div class="grid grid-cols-3 gap-2">
           <div class="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Entries</p>
-            <p class="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 mt-0.5 truncate">${p.kindEntries}</p>
+            <p class="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 mt-0.5 break-words">${p.kindEntries}</p>
           </div>
           <div class="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">${meta.totalLabel}</p>
-            <p class="text-xs sm:text-sm font-extrabold ${amountCls} mt-0.5 truncate">${formatINR(p.totalKind)}</p>
+            <p class="text-xs sm:text-sm font-extrabold ${amountCls} mt-0.5 break-words">${formatINR(p.totalKind)}</p>
           </div>
           <div class="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[9px] font-bold uppercase tracking-wider text-slate-400">${rightStatLabel}</p>
-            <p class="text-xs sm:text-sm font-extrabold ${rightStatCls} mt-0.5 truncate">${rightStatValue}</p>
+            <p class="text-xs sm:text-sm font-extrabold ${rightStatCls} mt-0.5 break-words">${rightStatValue}</p>
           </div>
         </div>
 
@@ -3802,7 +4225,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             ${txActionLabel}
           </button>
           <button type="button" onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
-            View Ledger
+            Ledger
           </button>
         </div>
       </div>`;
@@ -3816,16 +4239,25 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
   function closePartyLedger(kind?: PartyKind) {
     if (kind) activePartyKey[kind] = null;
-    else { activePartyKey.buyers = null; activePartyKey.suppliers = null; }
+    else { activePartyKey.customers = null; activePartyKey.suppliers = null; }
     activePartyModalState = null;
     closeModal('party-modal');
   }
   function openTxFromParty(kind: PartyKind, key: string) {
     const party = getPartiesByKind(kind).find(p => p.key === key);
     if (!party) return;
+    if (kind === 'customers' && !state.hasBusiness) {
+      showToast('Set up a business to record Sell entries');
+      openBusinessWizard();
+      return;
+    }
     openActiveLedgerModal(kind === 'suppliers' ? 'in' : 'out');
-    const isReg = Boolean(party.email && getRegisteredUserMap().has(normalizePartyText(party.email)));
-    selectUserSuggestion('tx', party.name, party.email || party.name, isReg);
+    if (party.email && isValidEmail(party.email)) {
+      const isReg = getRegisteredUserMap().has(normalizePartyText(party.email));
+      selectUserSuggestion('tx', party.name, party.email, isReg);
+    } else {
+      showToast(`Add a Gmail for ${party.name} to link this entry`);
+    }
   }
   function openTxFromPartyModal() {
     if (!activePartyModalState) return;
@@ -3852,9 +4284,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (kindInput) kindInput.value = kind;
     if (header) header.className = `px-5 py-4 bg-gradient-to-r ${meta.gradient} text-white flex items-center justify-between gap-2`;
     if (title) title.textContent = `Add ${meta.singular}`;
-    if (sub) sub.textContent = kind === 'suppliers' ? 'Save supplier for faster purchase entries' : 'Save buyer for faster sell entries';
+    if (sub) sub.textContent = kind === 'suppliers' ? 'Save supplier for faster purchase entries' : 'Save customer for faster sell entries';
     if (submit) {
-      submit.textContent = `Save ${meta.singular}`;
+      submit.textContent = 'Save';
       submit.className = `flex-1 py-2.5 rounded-xl ${meta.button} text-white text-xs font-bold shadow-sm transition cursor-pointer`;
     }
     if (nameEl) nameEl.value = '';
@@ -3865,7 +4297,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
   function submitAddParty(e: Event) {
     e.preventDefault();
-    const kind: PartyKind = (document.getElementById('add-party-kind') as HTMLInputElement | null)?.value === 'buyers' ? 'buyers' : 'suppliers';
+    const kind: PartyKind = (document.getElementById('add-party-kind') as HTMLInputElement | null)?.value === 'customers' ? 'customers' : 'suppliers';
     const name = String((document.getElementById('add-party-name') as HTMLInputElement | null)?.value || '').trim();
     const email = normalizePartyText((document.getElementById('add-party-email') as HTMLInputElement | null)?.value || '');
     const notes = String((document.getElementById('add-party-notes') as HTMLInputElement | null)?.value || '').trim();
@@ -3878,7 +4310,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (existing) {
       existing.name = name;
       if (email) existing.email = email;
-      if (notes) existing.notes = notes;
+      existing.notes = notes;
       showToast(`${PARTY_META[kind].singular} updated`);
     } else {
       state.parties.unshift({
@@ -3896,7 +4328,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, copyUserQrLink, shareUserQrLink, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
@@ -3930,7 +4362,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         (item.tx_id && String(t.id) === String(item.tx_id))
       ),
     );
-    if (!matchTx) return;
+    if (!matchTx || matchTx.approvalStatus === 'approved') return;
     matchTx.approvalStatus = 'approved';
     matchTx.approvedAt = new Date().toISOString();
     let updatedCount = 0;
@@ -3938,9 +4370,20 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     items.forEach((it: any) => {
       const nextBuy = Math.round((Number(it?.purchaseRate ?? it?.price) || 0) * 100) / 100;
       if (nextBuy <= 0) return;
-      const p: ProductRecord | undefined = state.products.find(
-        (x: ProductRecord) => x.id === it.itemId || (it.itemName && x.name.toLowerCase() === String(it.itemName).toLowerCase()),
-      );
+      const p: ProductRecord | undefined =
+        (it.itemId ? state.products.find((x: ProductRecord) => x.id === it.itemId) : undefined) ||
+        findMatchingProduct(state.products, {
+          name: String(it.itemName || ''),
+          barcode: it.barcode,
+          sku: it.sku,
+          sourceType: it.sourceType,
+          manufacturer: it.manufacturer,
+          packagingType: it.packagingType,
+          baseUnit: it.baseUnit || it.unit,
+          packSize: it.packSize,
+          packUnit: it.packUnit,
+        }) ||
+        undefined;
       if (!p) return;
       const prevBuy = Number(p.purchaseRate || 0);
       p.purchaseRate = nextBuy;
@@ -3970,8 +4413,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const detail = (e as CustomEvent)?.detail || {};
     handleBarcodeScanned(String(detail.raw || ''), String(detail.target || 'product'));
   };
+  const onUserQrScannedEvent = (e: Event) => {
+    const detail = (e as CustomEvent)?.detail || {};
+    handleUserQrScanned(String(detail.raw || ''), String(detail.email || ''));
+  };
   window.addEventListener('denapawna:approval-updated', onApprovalUpdatedEvent);
   window.addEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent);
+  window.addEventListener(USER_QR_SCANNED_EVENT, onUserQrScannedEvent);
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('input', onInput);
@@ -3995,6 +4443,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     fetchApprovalsFromCloud()
       .then((rows) => {
         useKhataStore.getState().setApprovals(rows);
+        queryClient.setQueryData(queryKeys.approvals, rows);
         updateApprovalsBadge(rows);
       })
       .catch((err) => console.warn('Approvals load failed:', err?.message || err));
@@ -4015,6 +4464,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             showToast(`New approval request: ${payload.item.title}`, 'info');
           }
         }
+        queryClient.setQueryData(queryKeys.approvals, useKhataStore.getState().approvals);
         updateApprovalsBadge(useKhataStore.getState().approvals);
       },
       (wsStatus) => {
@@ -4027,15 +4477,41 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   state.theme = 'light';
   applyTheme();
   enterApp(false);
+  try { handleUserQrDeepLink(); } catch {}
   updateSyncStatusUI(isSupabaseConfigured() ? 'syncing' : 'idle');
   syncSupabaseSession();
   tryCloudLoad(false);
+  void refreshSharedKhatas();
   const realtimeChannel = startRealtimeSync();
   const approvalsChannel = startApprovalsWebSocket();
   const unsubStore = useKhataStore.subscribe((st) => {
     updateSyncStatusUI(st.syncStatus);
     updateApprovalsBadge(st.approvals);
   });
-  return { getState: () => state, cleanup: () => { (window as any).__denapawnaInitialized = false; try { billQrCleanup?.(); } catch {} try { unsubStore(); } catch {} try { realtimeChannel?.unsubscribe?.(); } catch {} try { approvalsChannel?.unsubscribe?.(); } catch {} try { document.removeEventListener('click', onClick); document.removeEventListener('submit', onSubmit); document.removeEventListener('input', onInput); document.removeEventListener('change', onChange); document.removeEventListener('focusout', onFocusOut); window.removeEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent); window.removeEventListener('denapawna:approval-updated', onApprovalUpdatedEvent); } catch {} } };
+  return {
+    getState: () => state,
+    cleanup: () => {
+      (window as any).__denapawnaInitialized = false;
+      try { billQrCleanup?.(); } catch {}
+      try { userQrCleanup?.(); } catch {}
+      try { authStateSub?.unsubscribe?.(); } catch {}
+      try { if (cloudSaveTimer !== null) clearTimeout(cloudSaveTimer); } catch {}
+      try { if (storeListingsTimer !== null) clearTimeout(storeListingsTimer); } catch {}
+      try { modalCloseTimers.forEach((t) => clearTimeout(t)); modalCloseTimers.clear(); } catch {}
+      try { unsubStore(); } catch {}
+      try { realtimeChannel?.unsubscribe?.(); } catch {}
+      try { approvalsChannel?.unsubscribe?.(); } catch {}
+      try {
+        document.removeEventListener('click', onClick);
+        document.removeEventListener('submit', onSubmit);
+        document.removeEventListener('input', onInput);
+        document.removeEventListener('change', onChange);
+        document.removeEventListener('focusout', onFocusOut);
+        window.removeEventListener(BARCODE_SCANNED_EVENT, onBarcodeScannedEvent);
+        window.removeEventListener(USER_QR_SCANNED_EVENT, onUserQrScannedEvent);
+        window.removeEventListener('denapawna:approval-updated', onApprovalUpdatedEvent);
+      } catch {}
+    },
+  };
 }
 

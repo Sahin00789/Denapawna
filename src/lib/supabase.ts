@@ -26,12 +26,60 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured()
 const TABLE = 'khata_states';
 const PROFILES_TABLE = 'profiles';
 const APPROVALS_TABLE = 'approvals';
-const ROW_ID = 'default';
+const PUBLIC_BILLS_TABLE = 'public_bills';
+const OBSERVERS_TABLE = 'khata_observers';
 let cloudTableMissing = false;
 let profilesTableMissing = false;
 let approvalsTableMissing = false;
+let publicBillsTableMissing = false;
+let observersTableMissing = false;
 let lastProfileUpsertKey = '';
+let lastStoreListingsFingerprint = '';
+let lastPublicBillsFingerprint = '';
+let lastObserversFingerprint = '';
+let cachedRegisteredUsers: { at: number; items: RegisteredUser[] } | null = null;
+let inFlightKhataFetch: Promise<any> | null = null;
 let approvalsChannelRef: RealtimeChannel | null = null;
+
+async function getCurrentSessionUser(): Promise<{ id: string; email: string } | null> {
+  if (!supabase) return null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const u = data?.session?.user;
+    if (!u?.id) return null;
+    return { id: u.id, email: String(u.email || '').toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
+async function getCurrentUserId(): Promise<string | null> {
+  return (await getCurrentSessionUser())?.id || null;
+}
+
+/** Fast deterministic string fingerprint for dirty-checking cloud sync payloads. */
+function fastHash(str: string): string {
+  let h1 = 0xdeadbeef ^ str.length;
+  let h2 = 0x41c6ce57 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${str.length}:${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
+}
+
+/** Resets per-session sync caches (call on sign-out). */
+export function resetSupabaseSyncCaches() {
+  lastProfileUpsertKey = '';
+  lastStoreListingsFingerprint = '';
+  lastPublicBillsFingerprint = '';
+  lastObserversFingerprint = '';
+  cachedRegisteredUsers = null;
+  inFlightKhataFetch = null;
+}
 
 export interface RegisteredUser {
   id?: string;
@@ -70,8 +118,11 @@ export async function upsertUserProfile(user: { id: string; email: string; name:
   return data;
 }
 
-export async function fetchRegisteredUsers(): Promise<RegisteredUser[]> {
+export async function fetchRegisteredUsers(force = false): Promise<RegisteredUser[]> {
   if (!supabase || profilesTableMissing) return [];
+  if (!force && cachedRegisteredUsers && Date.now() - cachedRegisteredUsers.at < 60_000) {
+    return cachedRegisteredUsers.items;
+  }
   const { data, error } = await supabase
     .from(PROFILES_TABLE)
     .select('id, email, name')
@@ -85,7 +136,9 @@ export async function fetchRegisteredUsers(): Promise<RegisteredUser[]> {
     }
     throw error;
   }
-  return Array.isArray(data) ? (data as RegisteredUser[]) : [];
+  const items = Array.isArray(data) ? (data as RegisteredUser[]) : [];
+  cachedRegisteredUsers = { at: Date.now(), items };
+  return items;
 }
 
 export async function findRegisteredUserByEmail(email: string): Promise<RegisteredUser | null> {
@@ -134,8 +187,11 @@ export async function searchRegisteredUsers(query: string): Promise<RegisteredUs
 
 export async function saveKhataStateToCloud(state: unknown) {
   if (!supabase || cloudTableMissing) return null;
-  const payload = { id: ROW_ID, state, updated_at: new Date().toISOString() };
-  const { data, error } = await supabase.from(TABLE).upsert(payload, { onConflict: 'id' }).select().single();
+  const userId = await getCurrentUserId();
+  if (!userId) return null;
+  const payload = { id: userId, owner_id: userId, state, updated_at: new Date().toISOString() };
+  // Only select updated_at to avoid echoing back the full state JSONB blob (saves ~50% egress).
+  const { data, error } = await supabase.from(TABLE).upsert(payload, { onConflict: 'id' }).select('updated_at').single();
   if (error) {
     if (isMissingTableError(error)) {
       cloudTableMissing = true;
@@ -149,28 +205,43 @@ export async function saveKhataStateToCloud(state: unknown) {
 
 export async function fetchKhataStateFromCloud() {
   if (!supabase || cloudTableMissing) return null;
-  const { data, error } = await supabase.from(TABLE).select('state, updated_at').eq('id', ROW_ID).maybeSingle();
-  if (error) {
-    if (isMissingTableError(error)) {
-      cloudTableMissing = true;
-      console.warn("Supabase table 'public.khata_states' is missing. Run supabase/schema.sql in your Supabase SQL Editor.");
-      return null;
+  if (inFlightKhataFetch) return inFlightKhataFetch;
+  inFlightKhataFetch = (async () => {
+    const userId = await getCurrentUserId();
+    if (!userId) return null;
+    const { data, error } = await supabase.from(TABLE).select('state, updated_at').eq('id', userId).maybeSingle();
+    if (error) {
+      if (isMissingTableError(error)) {
+        cloudTableMissing = true;
+        console.warn("Supabase table 'public.khata_states' is missing. Run supabase/schema.sql in your Supabase SQL Editor.");
+        return null;
+      }
+      throw error;
     }
-    throw error;
+    const row = data as { state?: any; updated_at?: string } | null;
+    if (!row?.state) return null;
+    return { ...row.state, updatedAt: row.updated_at || row.state.updatedAt };
+  })();
+  try {
+    return await inFlightKhataFetch;
+  } finally {
+    inFlightKhataFetch = null;
   }
-  const row = data as { state?: any; updated_at?: string } | null;
-  if (!row?.state) return null;
-  return { ...row.state, updatedAt: row.updated_at || row.state.updatedAt };
 }
 
-export function subscribeKhataStateRealtime(onChange: (state: any) => void) {
+export function subscribeKhataStateRealtime(onChange: (state: any) => void, ownerId?: string) {
   if (!supabase) return null;
   const channel = supabase
-    .channel('khata-states-realtime')
-    .on('postgres_changes', { event: '*', schema: 'public', table: TABLE, filter: `id=eq.${ROW_ID}` }, (payload: any) => {
-      const next = payload?.new?.state;
-      if (next) onChange({ ...next, updatedAt: payload?.new?.updated_at || next.updatedAt });
-    })
+    .channel(`khata-states-realtime-${ownerId || 'self'}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: TABLE, ...(ownerId ? { filter: `id=eq.${ownerId}` } : {}) },
+      (payload: any) => {
+        if (ownerId && payload?.new?.id && payload.new.id !== ownerId) return;
+        const next = payload?.new?.state;
+        if (next) onChange({ ...next, updatedAt: payload?.new?.updated_at || next.updatedAt });
+      },
+    )
     .subscribe();
   return {
     channel,
@@ -178,6 +249,148 @@ export function subscribeKhataStateRealtime(onChange: (state: any) => void) {
       try { await supabase.removeChannel(channel); } catch { try { (channel as any).unsubscribe?.(); } catch {} }
     },
   };
+}
+
+/** Syncs the owner's public bill snapshots so /bill/:id works without exposing private khata_states. */
+export async function syncPublicBillsToCloud(state: any): Promise<void> {
+  if (!supabase || publicBillsTableMissing) return;
+  const userId = await getCurrentUserId();
+  if (!userId) return;
+  const entries: Array<{ bill_id: string; bill: any; bill_sig: string }> = [];
+  const seen = new Set<string>();
+  const push = (bill: any, billSig: any) => {
+    const id = String(bill?.billId || '').trim();
+    if (!id || !billSig || seen.has(id.toUpperCase())) return;
+    seen.add(id.toUpperCase());
+    entries.push({ bill_id: id, bill, bill_sig: String(billSig) });
+  };
+  (Array.isArray(state?.transactions) ? state.transactions : []).forEach((t: any) => {
+    if (t?.bill && t?.billSig) push(t.bill, t.billSig);
+  });
+  (Array.isArray(state?.bills) ? state.bills : []).forEach((b: any) => {
+    if (b?.bill && b?.billSig) push(b.bill, b.billSig);
+  });
+  const fingerprint = fastHash(`${userId}|${entries.map((e) => `${e.bill_id}:${e.bill_sig}`).join(',')}`);
+  if (fingerprint === lastPublicBillsFingerprint) return;
+
+  const now = new Date().toISOString();
+  if (entries.length > 0) {
+    const rows = entries.map((e) => ({ ...e, owner_id: userId, updated_at: now }));
+    const { error } = await supabase.from(PUBLIC_BILLS_TABLE).upsert(rows, { onConflict: 'bill_id' });
+    if (error) {
+      if (isMissingTableError(error)) { publicBillsTableMissing = true; return; }
+      console.warn('public_bills upsert failed:', error.message);
+      return;
+    }
+  }
+  const { data: existing, error: selErr } = await supabase
+    .from(PUBLIC_BILLS_TABLE)
+    .select('bill_id')
+    .eq('owner_id', userId);
+  if (selErr) {
+    if (isMissingTableError(selErr)) publicBillsTableMissing = true;
+    return;
+  }
+  const stale = (existing || []).map((r: any) => String(r.bill_id)).filter((id) => !seen.has(id.toUpperCase()));
+  if (stale.length > 0) {
+    await supabase.from(PUBLIC_BILLS_TABLE).delete().in('bill_id', stale);
+  }
+  lastPublicBillsFingerprint = fingerprint;
+}
+
+/** Public narrow lookup for /bill/:id via SECURITY DEFINER RPC (safe for anonymous verifiers). */
+export async function fetchPublicBillFromCloud(billId: string): Promise<{ billId: string; bill: any; billSig: string } | null> {
+  if (!supabase || publicBillsTableMissing) return null;
+  const cleanId = String(billId || '').trim();
+  if (!cleanId) return null;
+  const { data, error } = await supabase.rpc('get_public_bill', { p_bill_id: cleanId });
+  if (error) {
+    if (isMissingTableError(error) || /get_public_bill/i.test(String(error.message || ''))) {
+      publicBillsTableMissing = true;
+      return null;
+    }
+    throw error;
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row?.bill || !row?.bill_sig) return null;
+  return { billId: String(row.bill_id || cleanId), bill: row.bill, billSig: String(row.bill_sig) };
+}
+
+/** Syncs the owner's observer email grants to public.khata_observers for real cross-user read-only access. */
+export async function syncObserversToCloud(observers: any[]): Promise<void> {
+  if (!supabase || observersTableMissing) return;
+  const userId = await getCurrentUserId();
+  if (!userId) return;
+  const clean = (Array.isArray(observers) ? observers : [])
+    .map((o) => ({
+      owner_id: userId,
+      observer_email: String(o?.contact || '').trim().toLowerCase(),
+      observer_name: String(o?.name || '').trim(),
+      role: String(o?.role || 'Observer'),
+    }))
+    .filter((o) => Boolean(o.observer_email));
+  const fingerprint = fastHash(`${userId}|${JSON.stringify(clean)}`);
+  if (fingerprint === lastObserversFingerprint) return;
+
+  if (clean.length > 0) {
+    const { error } = await supabase.from(OBSERVERS_TABLE).upsert(clean, { onConflict: 'owner_id,observer_email' });
+    if (error) {
+      if (isMissingTableError(error)) { observersTableMissing = true; return; }
+      console.warn('khata_observers upsert failed:', error.message);
+      return;
+    }
+  }
+  const keepEmails = new Set(clean.map((o) => o.observer_email));
+  const { data: existing, error: selErr } = await supabase
+    .from(OBSERVERS_TABLE)
+    .select('id, observer_email')
+    .eq('owner_id', userId);
+  if (selErr) {
+    if (isMissingTableError(selErr)) observersTableMissing = true;
+    return;
+  }
+  const staleIds = (existing || [])
+    .filter((r: any) => !keepEmails.has(String(r.observer_email || '').trim().toLowerCase()))
+    .map((r: any) => r.id);
+  if (staleIds.length > 0) {
+    await supabase.from(OBSERVERS_TABLE).delete().in('id', staleIds);
+  }
+  lastObserversFingerprint = fingerprint;
+}
+
+/** Fetches read-only khatas shared with the signed-in user's email via khata_observers RLS. */
+export async function fetchSharedKhatasFromCloud(): Promise<Array<{ id: string; name: string; ownerName: string; contact: string; role: string; transactions: any[]; fromObserver: boolean }>> {
+  if (!supabase || observersTableMissing || cloudTableMissing) return [];
+  const user = await getCurrentSessionUser();
+  if (!user?.id || !user.email) return [];
+  const { data: grants, error: grantErr } = await supabase
+    .from(OBSERVERS_TABLE)
+    .select('id, owner_id, role')
+    .ilike('observer_email', user.email.toLowerCase());
+  if (grantErr) {
+    if (isMissingTableError(grantErr)) observersTableMissing = true;
+    return [];
+  }
+  const ownerIds = Array.from(new Set((grants || []).map((g: any) => String(g.owner_id)).filter((id) => id && id !== user.id)));
+  if (!ownerIds.length) return [];
+  const { data: states, error: stErr } = await supabase
+    .from(TABLE)
+    .select('owner_id, state')
+    .in('owner_id', ownerIds);
+  if (stErr || !Array.isArray(states)) return [];
+  return states.map((row: any) => {
+    const s = row.state || {};
+    const grant = (grants || []).find((g: any) => g.owner_id === row.owner_id);
+    return {
+      id: `shared_${row.owner_id}`,
+      name: String(s.business?.name || s.user?.name || 'Shared Khata'),
+      ownerName: String(s.business?.ownerName || s.user?.name || ''),
+      contact: String(s.business?.phone || s.user?.email || 'Observer Access'),
+      role: String(grant?.role || 'Observer'),
+      transactions: Array.isArray(s.transactions) ? s.transactions : [],
+      fromObserver: true,
+    };
+  });
 }
 
 export async function fetchApprovalsFromCloud(): Promise<ApprovalItem[]> {
@@ -218,6 +431,104 @@ export async function updateApprovalStatusInCloud(id: string, status: ApprovalSt
     broadcastApprovalEvent({ event: 'UPSERT', item: data as ApprovalItem });
   }
   return (data as ApprovalItem) || null;
+}
+
+const STORE_LISTINGS_TABLE = 'store_listings';
+let storeListingsTableMissing = false;
+
+export async function fetchStoreListingsFromCloud(): Promise<any[]> {
+  if (!supabase || storeListingsTableMissing) return [];
+  const { data, error } = await supabase
+    .from(STORE_LISTINGS_TABLE)
+    .select('id, store_name, store_phone, store_address, store_city, store_pincode, store_map_url, product_name, sku, barcode, category, source_type, manufacturer, packaging_type, base_unit, pack_size, pack_unit, selling_rate, mrp, qty, reorder_level, updated_at')
+    .eq('public_listed', true)
+    .order('updated_at', { ascending: false })
+    .limit(500);
+  if (error) {
+    if (isMissingTableError(error)) {
+      storeListingsTableMissing = true;
+      return [];
+    }
+    throw error;
+  }
+  return Array.isArray(data) ? data : [];
+}
+
+/** Syncs active business products to public.store_listings (only when changed, zero Auth HTTP round-trip). */
+export async function syncStoreListingsToCloud(state: any): Promise<boolean> {
+  if (!supabase || storeListingsTableMissing) return false;
+  try {
+    const userId = await getCurrentUserId();
+    if (!userId) return false;
+    const biz = state?.business || {};
+    const hasBusiness = Boolean(state?.hasBusiness);
+    const isPublic = hasBusiness && biz.publicListed !== false;
+    const products: any[] = Array.isArray(state?.products) ? state.products : [];
+    const activeProducts = hasBusiness ? products.filter((p) => p && p.isActive !== false && p.id) : [];
+
+    const payloadRows = activeProducts.map((p) => ({
+      id: `${userId}:${p.id}`,
+      owner_id: userId,
+      store_name: String(biz.name || 'Denapawna Store'),
+      store_phone: String(biz.phone || ''),
+      store_address: String(biz.address || ''),
+      store_city: String(biz.city || ''),
+      store_pincode: String(biz.pincode || ''),
+      store_map_url: String(biz.mapUrl || ''),
+      public_listed: isPublic,
+      product_name: String(p.name || 'Item'),
+      sku: String(p.sku || ''),
+      barcode: String(p.barcode || ''),
+      category: String(p.category || 'General'),
+      source_type: p.sourceType === 'company' ? 'company' : 'local',
+      manufacturer: p.sourceType === 'company' ? String(p.manufacturer || '') : '',
+      packaging_type: p.packagingType === 'packaged' ? 'packaged' : 'loose',
+      base_unit: String(p.baseUnit || p.unit || 'pcs'),
+      pack_size: p.packagingType === 'packaged' ? Math.max(0.001, Number(p.packSize) || 1) : 1,
+      pack_unit: p.packagingType === 'packaged' ? String(p.packUnit || 'packet') : null,
+      selling_rate: Math.max(0, Number(p.sellingRate ?? p.price ?? 0)),
+      mrp: Math.max(0, Number(p.mrp || 0)),
+      qty: Math.max(0, Number(p.qty || 0)),
+      reorder_level: Math.max(0, Number(p.reorderLevel ?? 5)),
+    }));
+
+    const fingerprint = fastHash(`${userId}|${JSON.stringify(payloadRows)}`);
+    if (fingerprint === lastStoreListingsFingerprint) return false;
+
+    if (payloadRows.length > 0) {
+      const now = new Date().toISOString();
+      const rows = payloadRows.map((r) => ({ ...r, updated_at: now }));
+      const { error } = await supabase.from(STORE_LISTINGS_TABLE).upsert(rows, { onConflict: 'id' });
+      if (error) {
+        if (isMissingTableError(error)) {
+          storeListingsTableMissing = true;
+          return false;
+        }
+        console.warn('store_listings upsert failed:', error.message);
+        return false;
+      }
+    }
+
+    // Remove stale/deleted/inactive listings owned by this user.
+    const keepIds = new Set(activeProducts.map((p) => `${userId}:${p.id}`));
+    const { data: existing, error: selErr } = await supabase
+      .from(STORE_LISTINGS_TABLE)
+      .select('id')
+      .eq('owner_id', userId);
+    if (selErr) {
+      if (isMissingTableError(selErr)) storeListingsTableMissing = true;
+      return false;
+    }
+    const staleIds = (existing || []).map((r: any) => String(r.id)).filter((id) => !keepIds.has(id));
+    if (staleIds.length > 0) {
+      await supabase.from(STORE_LISTINGS_TABLE).delete().in('id', staleIds);
+    }
+    lastStoreListingsFingerprint = fingerprint;
+    return true;
+  } catch (err) {
+    console.warn('store_listings sync error:', err);
+    return false;
+  }
 }
 
 export function broadcastApprovalEvent(payload: { event: 'UPSERT' | 'DELETE'; item?: ApprovalItem; id?: string }) {

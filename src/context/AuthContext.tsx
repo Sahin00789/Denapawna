@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import toast from 'react-hot-toast';
-import { isSupabaseConfigured, supabase, upsertUserProfile } from '../lib/supabase';
+import { isSupabaseConfigured, resetSupabaseSyncCaches, supabase, upsertUserProfile } from '../lib/supabase';
 import {
   revokeDeviceSessionFromSession,
   startDeviceSessionKeepAlive,
@@ -34,6 +34,7 @@ export function hasOAuthCallbackParams(): boolean {
   return (
     search.includes('code=') ||
     search.includes('error_description=') ||
+    hash.includes('error_description=') ||
     hash.includes('access_token=') ||
     hash.includes('refresh_token=')
   );
@@ -42,7 +43,10 @@ export function hasOAuthCallbackParams(): boolean {
 export function clearOAuthParamsInUrl(targetPath?: string) {
   if (typeof window === 'undefined') return;
   const nextPath = targetPath || window.location.pathname;
-  window.history.replaceState({}, document.title, nextPath);
+  // Preserve a user QR deep-link parameter across OAuth redirects.
+  const userParam = new URLSearchParams(window.location.search).get('user');
+  const suffix = userParam ? `?user=${encodeURIComponent(userParam)}` : '';
+  window.history.replaceState({}, document.title, `${nextPath}${suffix}`);
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -100,7 +104,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
-      if (nextSession && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+      if (nextSession && event === 'SIGNED_IN') {
+        void syncDeviceSessionFromSession(nextSession, { clearRevoked: true });
+      } else if (nextSession && event === 'TOKEN_REFRESHED') {
         void syncDeviceSessionFromSession(nextSession);
       }
       setSession(nextSession);
@@ -146,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         console.warn('Supabase signOut failed:', err);
       }
     }
+    resetSupabaseSyncCaches();
     setSession(null);
     window.history.replaceState({}, document.title, '/auth');
     window.dispatchEvent(new PopStateEvent('popstate'));

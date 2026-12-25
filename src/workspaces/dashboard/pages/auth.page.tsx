@@ -12,7 +12,7 @@ const navLinks = [
 const features = [
   {
     title: 'Clear Daily Ledger',
-    desc: 'Track Input, Output & running balance effortlessly.',
+    desc: 'Track Purchase, Sell & running balance effortlessly.',
     icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
   },
   {
@@ -107,11 +107,11 @@ export default function AuthPage() {
             </div>
             <div className="grid grid-cols-3 gap-2.5">
               <div className="rounded-xl border border-white/10 bg-white/[0.05] p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">In</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-rose-300">Purchase</p>
                 <p className="mt-1 text-sm font-extrabold text-white">₹12,450</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.05] p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-rose-300">Out</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Sell</p>
                 <p className="mt-1 text-sm font-extrabold text-white">₹4,200</p>
               </div>
               <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3">

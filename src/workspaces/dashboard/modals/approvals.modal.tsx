@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useKhataStore } from '../../../store/useKhataStore';
 import { updateApprovalStatusInCloud } from '../../../lib/supabase';
@@ -40,6 +40,18 @@ export default function ApprovalsModal() {
     [approvals, tab]
   );
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const modal = document.getElementById('approvals-modal');
+      if (modal && !modal.classList.contains('hidden')) {
+        (window as any).closeModal?.('approvals-modal');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const handleAction = async (id: string, nextStatus: ApprovalStatus) => {
     const current = approvals.find((a) => a.id === id);
     if (!current || busyId) return;
@@ -66,7 +78,11 @@ export default function ApprovalsModal() {
         : { dot: 'bg-slate-300', text: 'Offline' };
 
   return (
-    <div id="approvals-modal" className="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/60 backdrop-blur-md p-3 sm:p-4">
+    <div
+      id="approvals-modal"
+      data-onclick="if (event.target === this) closeModal('approvals-modal')"
+      className="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/60 backdrop-blur-md p-3 sm:p-4"
+    >
       <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-sm sm:max-w-lg lg:max-w-2xl max-h-[88vh] flex flex-col border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
         {/* HEADER */}
         <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between gap-3 shrink-0">
@@ -149,7 +165,7 @@ export default function ApprovalsModal() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-extrabold truncate">{item.title}</p>
+                      <p className="text-sm font-extrabold break-words">{item.title}</p>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider shrink-0 ${
                           item.status === 'approved'

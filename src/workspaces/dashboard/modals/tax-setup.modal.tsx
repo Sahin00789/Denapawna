@@ -46,8 +46,8 @@ export default function TaxSetupModal() {
                 </div>
               </div>
               <div className="pt-1 flex gap-2.5">
-                <button type="button" data-onclick="closeModal('tax-setup-modal')" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Cancel</button>
-                <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">Save Tax Setup</button>
+                <button type="button" data-onclick="closeModal('tax-setup-modal')" className="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Cancel</button>
+                <button type="submit" className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">Save</button>
               </div>
             </form>
           </div>

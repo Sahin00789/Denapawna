@@ -163,20 +163,25 @@ function isMissingTable(status: number, text: string): boolean {
 }
 
 /** Binds/rebinds the current Supabase session to this device in public.device_sessions. */
-export async function syncDeviceSessionRecord(record: SessionMeta & { deviceId: string }): Promise<void> {
+export async function syncDeviceSessionRecord(
+  record: SessionMeta & { deviceId: string },
+  opts?: { clearRevoked?: boolean },
+): Promise<void> {
   const url = restUrl();
   if (!url) return;
   try {
+    const body: Record<string, any> = {
+      user_id: record.userId,
+      device_id: record.deviceId,
+      session_id: record.sessionId,
+      last_seen_at: new Date().toISOString(),
+    };
+    // Only clear revoked_at on explicit fresh sign-in so revoked sessions can't un-revoke themselves.
+    if (opts?.clearRevoked) body.revoked_at = null;
     const res = await fetch(url, {
       method: 'POST',
       headers: authHeaders(record.accessToken, { Prefer: 'resolution=merge-duplicates,return=minimal' }),
-      body: JSON.stringify({
-        user_id: record.userId,
-        device_id: record.deviceId,
-        session_id: record.sessionId,
-        last_seen_at: new Date().toISOString(),
-        revoked_at: null,
-      }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -187,10 +192,13 @@ export async function syncDeviceSessionRecord(record: SessionMeta & { deviceId: 
   }
 }
 
-export function syncDeviceSessionFromSession(session?: Session | null): Promise<void> {
+export function syncDeviceSessionFromSession(
+  session?: Session | null,
+  opts?: { clearRevoked?: boolean },
+): Promise<void> {
   const meta = getSessionMetaFromSession(session);
   if (!meta) return Promise.resolve();
-  return syncDeviceSessionRecord({ deviceId: getDeviceId(), ...meta });
+  return syncDeviceSessionRecord({ deviceId: getDeviceId(), ...meta }, opts);
 }
 
 /** Revokes this device's server-side session binding (e.g. on sign-out). */
@@ -241,6 +249,7 @@ export async function verifyDeviceSessionForDevice(session?: Session | null): Pr
         deviceTableMissing = true;
         return true;
       }
+      if (res.status === 401 || res.status === 403) return false;
       return true;
     }
     const rows = await res.json().catch(() => null);
@@ -278,6 +287,11 @@ export function startDeviceSessionKeepAlive(client: SupabaseClient): () => void 
       if (Date.now() - lastSyncAt < KEEP_ALIVE_INTERVAL_MS) return;
       const meta = getSessionMetaFromSession(activeSession);
       if (meta) {
+        const stillValid = await verifyDeviceSessionForDevice(activeSession);
+        if (!stillValid) {
+          await client.auth.signOut({ scope: 'local' }).catch(() => {});
+          return;
+        }
         lastSyncAt = Date.now();
         await syncDeviceSessionRecord({ deviceId: getDeviceId(), ...meta });
       }

@@ -185,7 +185,7 @@ body { margin: 0; }
 #stock-grid > *,
 #observers-list > *,
 #monitored-list > *,
-#buyers-list > *,
+#customers-list > *,
 #suppliers-list > *,
 #item-picker-list > * {
   animation: itemEnter 0.24s var(--ease-out-quint) both;
@@ -195,35 +195,35 @@ body { margin: 0; }
 #stock-grid > *:nth-child(2),
 #observers-list > *:nth-child(2),
 #monitored-list > *:nth-child(2),
-#buyers-list > *:nth-child(2),
+#customers-list > *:nth-child(2),
 #suppliers-list > *:nth-child(2) { animation-delay: 28ms; }
 
 #ledger-list > *:nth-child(3),
 #stock-grid > *:nth-child(3),
 #observers-list > *:nth-child(3),
 #monitored-list > *:nth-child(3),
-#buyers-list > *:nth-child(3),
+#customers-list > *:nth-child(3),
 #suppliers-list > *:nth-child(3) { animation-delay: 56ms; }
 
 #ledger-list > *:nth-child(4),
 #stock-grid > *:nth-child(4),
 #observers-list > *:nth-child(4),
 #monitored-list > *:nth-child(4),
-#buyers-list > *:nth-child(4),
+#customers-list > *:nth-child(4),
 #suppliers-list > *:nth-child(4) { animation-delay: 84ms; }
 
 #ledger-list > *:nth-child(5),
 #stock-grid > *:nth-child(5),
 #observers-list > *:nth-child(5),
 #monitored-list > *:nth-child(5),
-#buyers-list > *:nth-child(5),
+#customers-list > *:nth-child(5),
 #suppliers-list > *:nth-child(5) { animation-delay: 112ms; }
 
 #ledger-list > *:nth-child(n+6),
 #stock-grid > *:nth-child(n+6),
 #observers-list > *:nth-child(n+6),
 #monitored-list > *:nth-child(n+6),
-#buyers-list > *:nth-child(n+6),
+#customers-list > *:nth-child(n+6),
 #suppliers-list > *:nth-child(n+6) { animation-delay: 140ms; }
 
 /* ---------------- TACTILE MICRO-INTERACTIONS ---------------- */
@@ -279,6 +279,16 @@ button:active:not(:disabled),
 /* ---------------- SYNC DOT PULSE ---------------- */
 #sync-status-dot.bg-amber-400 {
   animation: syncPulse 1.1s ease-in-out infinite;
+}
+
+/* ---------------- NO HORIZONTAL OVERFLOW / NO ELLIPSIS ---------------- */
+html, body {
+  overflow-x: hidden;
+}
+
+.break-words {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* ---------------- SCROLLBAR ---------------- */

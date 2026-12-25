@@ -14,7 +14,10 @@ const TABS: { id: AnalyticsTab; label: string }[] = [
 const formatINR = (n: number) =>
   '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
-const getTodayISO = () => new Date().toISOString().slice(0, 10);
+const getTodayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 const shiftDate = (iso: string, days: number) => {
   const d = new Date(`${iso}T00:00:00`);
@@ -98,12 +101,12 @@ export default function AnalyticsPage() {
       return t?.type === 'in' ? -1 : 1;
     };
     const totalIn = filtered
-      .filter((t) => t.type === 'in')
+      .filter((t) => ledgerSign(t) > 0)
       .reduce((s, t) => s + Number(t.amount || 0), 0);
     const totalOut = filtered
-      .filter((t) => t.type === 'out')
+      .filter((t) => ledgerSign(t) < 0)
       .reduce((s, t) => s + Number(t.amount || 0), 0);
-    const balance = filtered.reduce((s, t) => s + ledgerSign(t) * Number(t.amount || 0), 0);
+    const balance = totalIn - totalOut;
     const totalFlow = totalIn + totalOut;
     const inPct = totalFlow > 0 ? Math.round((totalIn / totalFlow) * 100) : 0;
     const outPct = totalFlow > 0 ? 100 - inPct : 0;
@@ -113,14 +116,17 @@ export default function AnalyticsPage() {
     let grossProfit = 0;
     let totalDiscounts = 0;
     let totalCredit = 0;
-    let dueCollectedOrPaid = 0;
+    let dueCollected = 0;
+    let duePaid = 0;
 
     const partyMap = new Map<string, { name: string; email: string; amount: number; count: number; net: number }>();
     const productMap = new Map<string, { name: string; unit: string; qty: number; value: number; profit: number }>();
 
     for (const t of filtered) {
       const amt = Number(t.amount || 0);
-      totalDiscounts += Number(t.discount?.amount || 0);
+      const discAmt = Number(t.discount?.amount || 0);
+      totalDiscounts += discAmt;
+      if (!t.isDueSettlement && t.type === 'out') grossProfit -= discAmt;
       if (t.creditAmount) {
         totalCredit += Number(t.creditAmount || 0);
       } else if (Array.isArray(t.payments)) {
@@ -130,7 +136,10 @@ export default function AnalyticsPage() {
           }
         }
       }
-      if (t.isDueSettlement) dueCollectedOrPaid += amt;
+      if (t.isDueSettlement) {
+        if (ledgerSign(t) > 0) dueCollected += amt;
+        else duePaid += amt;
+      }
 
       const pKey = String(t.partyEmail || t.party || 'unknown').trim().toLowerCase();
       const prevParty = partyMap.get(pKey) || {
@@ -186,8 +195,12 @@ export default function AnalyticsPage() {
         modeMap.set(mode, { amount: prev.amount + Number(t.amount || 0), count: prev.count + 1 });
       }
     }
-    const modeTotal = Array.from(modeMap.values()).reduce((s, m) => s + m.amount, 0);
+    // Exclude unsettled Credit from actual payment mode totals.
+    const modeTotal = Array.from(modeMap.entries())
+      .filter(([mode]) => mode.toLowerCase() !== 'credit')
+      .reduce((s, [, m]) => s + m.amount, 0);
     const modes = Array.from(modeMap.entries())
+      .filter(([mode]) => mode.toLowerCase() !== 'credit')
       .map(([mode, info]) => ({
         mode,
         amount: info.amount,
@@ -245,7 +258,9 @@ export default function AnalyticsPage() {
       grossProfit,
       totalDiscounts,
       totalCredit,
-      dueCollectedOrPaid,
+      dueCollected,
+      duePaid,
+      dueCollectedOrPaid: dueCollected + duePaid,
       modes,
       topParties,
       topProducts,
@@ -378,7 +393,7 @@ export default function AnalyticsPage() {
               Net Cashflow • {summary.periodLabel}
             </p>
             <p
-              className={`text-2xl sm:text-3xl font-extrabold tracking-tight mt-1 truncate ${
+              className={`text-2xl sm:text-3xl font-extrabold tracking-tight mt-1 break-words ${
                 summary.balance >= 0
                   ? 'text-emerald-600 dark:text-emerald-400'
                   : 'text-rose-600 dark:text-rose-400'
@@ -411,10 +426,10 @@ export default function AnalyticsPage() {
           </div>
           <div className="flex items-center justify-between text-[11px] font-semibold">
             <span className="text-emerald-600 dark:text-emerald-400">
-              In {summary.inPct}% • {formatINR(summary.totalIn)}
+              Money In {summary.inPct}% • {formatINR(summary.totalIn)}
             </span>
             <span className="text-rose-600 dark:text-rose-400">
-              Out {summary.outPct}% • {formatINR(summary.totalOut)}
+              Money Out {summary.outPct}% • {formatINR(summary.totalOut)}
             </span>
           </div>
         </div>
@@ -424,25 +439,25 @@ export default function AnalyticsPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Gross Profit</p>
-          <p className={`text-lg font-extrabold mt-1 truncate ${summary.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+          <p className={`text-lg font-extrabold mt-1 break-words ${summary.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
             {formatINR(summary.grossProfit)}
           </p>
         </div>
         <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Discounts</p>
-          <p className="text-lg font-extrabold mt-1 text-amber-600 dark:text-amber-400 truncate">
+          <p className="text-lg font-extrabold mt-1 text-amber-600 dark:text-amber-400 break-words">
             {formatINR(summary.totalDiscounts)}
           </p>
         </div>
         <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Auto Credit</p>
-          <p className="text-lg font-extrabold mt-1 text-indigo-600 dark:text-indigo-400 truncate">
+          <p className="text-lg font-extrabold mt-1 text-indigo-600 dark:text-indigo-400 break-words">
             {formatINR(summary.totalCredit)}
           </p>
         </div>
         <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Avg Entry</p>
-          <p className="text-lg font-extrabold mt-1 truncate">{formatINR(summary.avgEntry)}</p>
+          <p className="text-lg font-extrabold mt-1 break-words">{formatINR(summary.avgEntry)}</p>
         </div>
       </div>
 
@@ -452,9 +467,11 @@ export default function AnalyticsPage() {
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
             Payment Modes
           </h3>
-          {summary.dueCollectedOrPaid > 0 && (
+          {(summary.dueCollected > 0 || summary.duePaid > 0) && (
             <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
-              Due settled: {formatINR(summary.dueCollectedOrPaid)}
+              {summary.dueCollected > 0 ? `Collected: ${formatINR(summary.dueCollected)}` : ''}
+              {summary.dueCollected > 0 && summary.duePaid > 0 ? ' • ' : ''}
+              {summary.duePaid > 0 ? `Paid: ${formatINR(summary.duePaid)}` : ''}
             </span>
           )}
         </div>
@@ -465,7 +482,7 @@ export default function AnalyticsPage() {
             {summary.modes.map((m) => (
               <div key={m.mode} className="space-y-1">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-slate-700 dark:text-slate-200 truncate">
+                  <span className="font-bold text-slate-700 dark:text-slate-200 break-words">
                     {m.mode}{' '}
                     <span className="font-medium text-slate-400">
                       ({m.count} {m.count === 1 ? 'payment' : 'payments'})
@@ -501,8 +518,8 @@ export default function AnalyticsPage() {
               {summary.topParties.map((p) => (
                 <div key={p.email || p.name} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
                   <div className="min-w-0">
-                    <p className="font-bold truncate">{p.name}</p>
-                    <p className="text-[10px] text-slate-400 truncate">
+                    <p className="font-bold break-words">{p.name}</p>
+                    <p className="text-[10px] text-slate-400 break-words">
                       {p.count} {p.count === 1 ? 'entry' : 'entries'}{p.email ? ` • ${p.email}` : ''}
                     </p>
                   </div>
@@ -529,7 +546,7 @@ export default function AnalyticsPage() {
               {summary.topProducts.map((p) => (
                 <div key={p.name + p.unit} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
                   <div className="min-w-0">
-                    <p className="font-bold truncate">{p.name}</p>
+                    <p className="font-bold break-words">{p.name}</p>
                     <p className="text-[10px] text-slate-400">
                       {p.qty} {p.unit} moved
                     </p>
@@ -562,19 +579,19 @@ export default function AnalyticsPage() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Stock Cost</p>
-            <p className="text-lg font-extrabold mt-1 text-emerald-600 dark:text-emerald-400 truncate">
+            <p className="text-lg font-extrabold mt-1 text-emerald-600 dark:text-emerald-400 break-words">
               {formatINR(summary.stockCostValue)}
             </p>
           </div>
           <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sale Value</p>
-            <p className="text-lg font-extrabold mt-1 text-indigo-600 dark:text-indigo-400 truncate">
+            <p className="text-lg font-extrabold mt-1 text-indigo-600 dark:text-indigo-400 break-words">
               {formatINR(summary.stockSaleValue)}
             </p>
           </div>
           <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Est. Margin</p>
-            <p className={`text-lg font-extrabold mt-1 truncate ${summary.potentialMargin >= 0 ? 'text-teal-600 dark:text-teal-400' : 'text-rose-600 dark:text-rose-400'}`}>
+            <p className={`text-lg font-extrabold mt-1 break-words ${summary.potentialMargin >= 0 ? 'text-teal-600 dark:text-teal-400' : 'text-rose-600 dark:text-rose-400'}`}>
               {formatINR(summary.potentialMargin)}
             </p>
           </div>
@@ -586,7 +603,7 @@ export default function AnalyticsPage() {
           </div>
         </div>
         {summary.lowStockItems.length > 0 && (
-          <p className="text-[11px] text-amber-700 dark:text-amber-400 px-1 truncate">
+          <p className="text-[11px] text-amber-700 dark:text-amber-400 px-1 break-words">
             Low stock: {summary.lowStockItems.slice(0, 5).join(', ')}{summary.lowStockItems.length > 5 ? ` +${summary.lowStockItems.length - 5} more` : ''}
           </p>
         )}

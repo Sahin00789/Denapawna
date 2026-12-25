@@ -7,9 +7,9 @@ export default function ItemPickerModal() {
             <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
               <h3 className="text-sm font-bold">Select Stock Item</h3>
               <div className="flex items-center gap-1.5">
-                <button type="button" data-onclick="openNewItemInPicker()" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition cursor-pointer">
+                <button type="button" data-onclick="openNewItemInPicker()" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition cursor-pointer shrink-0">
                   <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
-                  <span>New Item</span>
+                  <span>New</span>
                 </button>
                 <button type="button" data-onclick="closeModal('item-picker-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-lg leading-none cursor-pointer">&times;</button>
               </div>
@@ -114,7 +114,7 @@ export default function ItemPickerModal() {
               </div>
 
               <p id="ip-new-hint" className="text-[10px] text-emerald-700 dark:text-emerald-300">Creates a unique product + opening batch automatically when saved.</p>
-              <button type="submit" className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Add Item to Entry</button>
+              <button type="submit" className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Add Item</button>
             </form>
             <div id="item-picker-list" className="p-3 space-y-2 overflow-y-auto flex-1"></div>
           </div>

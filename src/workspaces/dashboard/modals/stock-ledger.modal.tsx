@@ -6,12 +6,12 @@ export default function StockLedgerModal() {
           <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-md sm:max-w-lg lg:max-w-2xl max-h-[90vh] flex flex-col border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden fade-in">
             <div className="px-5 py-4 bg-gradient-to-r from-teal-600 to-emerald-600 text-white flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
-                <h3 id="sl-prod-name" className="text-base font-bold truncate">Stock Ledger</h3>
+                <h3 id="sl-prod-name" className="text-base font-bold break-words">Stock Ledger</h3>
                 <p id="sl-prod-meta" className="text-[11px] text-teal-100">Movements &amp; settlements</p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button type="button" data-onclick="openAdjustStockModal(currentLedgerProdId)" className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-[11px] font-extrabold transition">Settle Stock</button>
-                <button type="button" data-onclick="closeModal('stock-ledger-modal')" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none">&times;</button>
+                <button type="button" data-onclick="closeModal('stock-ledger-modal')" aria-label="Close" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none">&times;</button>
               </div>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
