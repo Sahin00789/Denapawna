@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { fetchPublicBillFromCloud, isSupabaseConfigured } from '../../../lib/supabase';
 import {
   findBillRecordById,
@@ -8,7 +8,9 @@ import {
 } from '../../../lib/bills';
 import { renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
-import QrScanner from '../../../components/QrScanner';
+
+const QrScanner = lazy(() => import('../../../components/QrScanner'));
+const CURRENT_YEAR = new Date().getFullYear();
 
 const STORAGE_KEY = 'denapawna_state_v2';
 
@@ -40,10 +42,14 @@ function ShieldIcon() {
 function QrIcon() {
   return (
     <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="7" height="7" rx="1" />
-      <rect x="14" y="3" width="7" height="7" rx="1" />
-      <rect x="3" y="14" width="7" height="7" rx="1" />
-      <path d="M14 14h3v3h-3zM20 14v3M17 20h4M14 20h1" />
+      <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+      <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+      <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+      <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+      <rect x="7" y="7" width="4" height="4" rx="0.5" />
+      <rect x="13" y="7" width="4" height="4" rx="0.5" />
+      <rect x="7" y="13" width="4" height="4" rx="0.5" />
+      <path d="M13 13h1v1h-1zM16 13v4M13 17h1" />
     </svg>
   );
 }
@@ -258,11 +264,15 @@ export default function BillPage({ billId }: { billId: string }) {
         )}
       </main>
 
-      {scannerOpen && <QrScanner onScan={handleQrScan} onClose={() => setScannerOpen(false)} />}
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <QrScanner onScan={handleQrScan} onClose={() => setScannerOpen(false)} />
+        </Suspense>
+      )}
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-3 py-4 sm:px-6 text-[11px] text-slate-500">
-          <p>© {new Date().getFullYear()} Denapawna</p>
+          <p>© {CURRENT_YEAR} Denapawna</p>
           <a href="/auth" className="font-semibold hover:text-emerald-700">Sign in</a>
         </div>
       </footer>

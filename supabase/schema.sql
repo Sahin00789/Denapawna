@@ -87,6 +87,9 @@ create policy "Observers can view own grants"
 create index if not exists idx_khata_observers_email_lower
   on public.khata_observers (lower(observer_email));
 
+create index if not exists idx_khata_observers_email_exact
+  on public.khata_observers (observer_email);
+
 drop policy if exists "Observers read shared khata_states" on public.khata_states;
 create policy "Observers read shared khata_states"
   on public.khata_states
@@ -287,6 +290,9 @@ create policy "Users manage own device sessions"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+create index if not exists idx_device_sessions_last_seen
+  on public.device_sessions (last_seen_at);
+
 -- =====================================================================
 -- 7. Global Product Catalog, Batches & Movements
 -- =====================================================================
@@ -450,8 +456,19 @@ create policy "Owners manage own store listings"
   using (auth.uid() = owner_id)
   with check (auth.uid() = owner_id);
 
-create index if not exists idx_store_listings_pincode
-  on public.store_listings (store_pincode, public_listed);
+drop index if exists idx_store_listings_pincode;
+
+create index if not exists idx_store_listings_pincode_prefix
+  on public.store_listings (store_pincode text_pattern_ops)
+  where public_listed = true;
+
+create index if not exists idx_store_listings_public_instock_rate
+  on public.store_listings (selling_rate asc)
+  where public_listed = true and qty > 0;
+
+create index if not exists idx_store_listings_public_updated
+  on public.store_listings (updated_at desc)
+  where public_listed = true;
 
 create index if not exists idx_store_listings_public_search
   on public.store_listings (public_listed, store_pincode, selling_rate);
@@ -470,6 +487,15 @@ create index if not exists idx_store_listings_product_trgm
 
 create index if not exists idx_store_listings_manufacturer_trgm
   on public.store_listings using gin (manufacturer gin_trgm_ops);
+
+create index if not exists idx_store_listings_category_trgm
+  on public.store_listings using gin (category gin_trgm_ops);
+
+create index if not exists idx_store_listings_sku_trgm
+  on public.store_listings using gin (sku gin_trgm_ops);
+
+create index if not exists idx_store_listings_barcode_trgm
+  on public.store_listings using gin (barcode gin_trgm_ops);
 
 create index if not exists idx_store_listings_store_name_trgm
   on public.store_listings using gin (store_name gin_trgm_ops);

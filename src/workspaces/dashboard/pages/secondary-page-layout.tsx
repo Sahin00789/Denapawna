@@ -19,7 +19,7 @@ export default function SecondaryPageLayout({
 }: SecondaryPageLayoutProps) {
   return (
     <section id={id} data-secondary-view="" className="view-section hidden">
-      <header className="sticky top-0 z-30 min-h-[48px] sm:h-[57px] py-1 sm:py-0 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2 sm:px-4 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-30 min-h-[48px] sm:h-[57px] py-1 sm:py-0 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -41,7 +41,7 @@ export default function SecondaryPageLayout({
         {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
       </header>
 
-      <div className="p-2 sm:p-4 space-y-2 sm:space-y-4 w-full">{children}</div>
+      <div className="p-2.5 sm:p-5 space-y-2.5 sm:space-y-4 w-full">{children}</div>
     </section>
   );
 }

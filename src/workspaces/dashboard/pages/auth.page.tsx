@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, domAnimation, LazyMotion, m } from 'framer-motion';
 import { useAuth } from '../../../context/AuthContext';
+
+const CURRENT_YEAR = new Date().getFullYear();
 
 const navLinks = [
   { href: '/', label: 'Home' },
@@ -45,6 +47,7 @@ export default function AuthPage() {
   };
 
   return (
+    <LazyMotion features={domAnimation} strict>
     <div
       id="auth-screen"
       className="fixed inset-0 z-[100] flex flex-col overflow-y-auto bg-white lg:grid lg:grid-cols-12 lg:overflow-hidden"
@@ -78,7 +81,7 @@ export default function AuthPage() {
         </div>
 
         {/* Center hero content */}
-        <motion.div
+        <m.div
           className="relative z-10 my-auto max-w-xl space-y-7 py-8"
           initial={{ opacity: 0, x: -18 }}
           animate={{ opacity: 1, x: 0 }}
@@ -124,7 +127,7 @@ export default function AuthPage() {
           {/* Feature rows */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {features.map((f, i) => (
-              <motion.div
+              <m.div
                 key={f.title}
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -138,14 +141,14 @@ export default function AuthPage() {
                 </span>
                 <p className="mt-2.5 text-xs font-extrabold text-white">{f.title}</p>
                 <p className="mt-1 text-[11px] leading-4 text-slate-400">{f.desc}</p>
-              </motion.div>
+              </m.div>
             ))}
           </div>
-        </motion.div>
+        </m.div>
 
         {/* Bottom footer */}
         <div className="relative z-10 flex items-center justify-between text-xs text-slate-400">
-          <p>&copy; {new Date().getFullYear()} Denapawna</p>
+          <p>&copy; {CURRENT_YEAR} Denapawna</p>
           <p>Simple Digital Khata</p>
         </div>
       </aside>
@@ -196,7 +199,7 @@ export default function AuthPage() {
 
           <AnimatePresence initial={false}>
             {menuOpen && (
-              <motion.nav
+              <m.nav
                 id="auth-mobile-nav"
                 key="auth-mobile-nav"
                 initial={{ height: 0, opacity: 0 }}
@@ -217,14 +220,14 @@ export default function AuthPage() {
                     </a>
                   ))}
                 </div>
-              </motion.nav>
+              </m.nav>
             )}
           </AnimatePresence>
         </header>
 
         {/* Centered sign-in form */}
         <main className="flex flex-1 items-center justify-center px-6 py-10 sm:px-10">
-          <motion.div
+          <m.div
             className="w-full max-w-sm space-y-7"
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -312,9 +315,10 @@ export default function AuthPage() {
                 Privacy Policy
               </a>.
             </p>
-          </motion.div>
+          </m.div>
         </main>
       </section>
     </div>
+    </LazyMotion>
   );
 }

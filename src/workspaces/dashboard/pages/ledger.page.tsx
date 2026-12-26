@@ -3,95 +3,95 @@ export default function LedgerPage() {
     <>
       {/* VIEW: LEDGER (PURCHASE / SELL) */}
             <section id="view-ledger" className="view-section">
-              <div className="px-2 sm:px-4 pt-1.5 sm:pt-3 space-y-1.5 sm:space-y-2.5">
-                {/* 1. VERTICAL MONTH-YEAR TOGGLE (VERTICAL SCROLL) */}
-                <div className="p-1.5 sm:p-2 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-                  <div className="flex items-center justify-between px-0.5 pb-1">
-                    <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">Month</p>
-                    <p id="ledger-month-active" className="text-[9px] sm:text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 leading-none">—</p>
+              <div className="px-2 sm:px-4 pt-1.5 sm:pt-3 grid grid-cols-1 lg:grid-cols-12 gap-1.5 sm:gap-2.5">
+                  {/* 1. MONTH-YEAR TOGGLE */}
+                  <div className="order-1 lg:order-1 lg:col-span-5 p-1.5 sm:p-2 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+                    <div className="flex items-center justify-between px-0.5 pb-1">
+                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">Month</p>
+                      <p id="ledger-month-active" className="text-[9px] sm:text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 leading-none">—</p>
+                    </div>
+                    <div
+                      id="ledger-month-list"
+                      className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
+                    ></div>
                   </div>
-                  <div
-                    id="ledger-month-list"
-                    className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
-                  ></div>
-                </div>
 
-                {/* 2. MONTHLY SNAPSHOT (SELECTED MONTH) */}
-                <div className="p-2 sm:p-3 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-1 sm:space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  {/* 3. DATE SELECTION (BESIDE MONTH ON DESKTOP, BELOW MONTHLY SNAPSHOT ON MOBILE) */}
+                  <div className="order-3 lg:order-2 lg:col-span-7 p-1.5 sm:p-2 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+                    <div className="flex items-center justify-between px-0.5 pb-1">
+                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">Date</p>
+                      <p id="ledger-date-active" className="text-[9px] sm:text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 leading-none">—</p>
+                    </div>
+                    <div
+                      id="ledger-date-list"
+                      className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
+                    ></div>
+                  </div>
+
+                  {/* 2. MONTHLY SNAPSHOT (SELECTED MONTH) */}
+                  <div className="order-2 lg:order-3 lg:col-span-6 p-2 sm:p-3 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-1 sm:space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] sm:text-xs font-extrabold leading-tight">
+                        Monthly <span className="text-slate-400 font-semibold">•</span> <span id="month-snapshot-label" className="text-slate-500 dark:text-slate-400 font-semibold">Selected Month</span>
+                      </p>
+                      <span id="month-snapshot-count" className="px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0 leading-none">0</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 sm:gap-2">
+                      <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Purchase</p>
+                        <p id="month-kpi-in" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                      </div>
+                      <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Sell</p>
+                        <p id="month-kpi-out" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                      </div>
+                      <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-slate-500 leading-none">Balance</p>
+                        <p id="month-kpi-net" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 sm:gap-2">
+                      <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Collect</p>
+                        <p id="month-due-collect" className="text-[11px] sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-400 leading-tight break-words">₹0</p>
+                      </div>
+                      <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Pay</p>
+                        <p id="month-due-pay" className="text-[11px] sm:text-sm font-extrabold text-rose-700 dark:text-rose-400 leading-tight break-words">₹0</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4. TODAY'S / SELECTED DATE SNAPSHOT */}
+                  <div className="order-4 lg:order-4 lg:col-span-6 p-2 sm:p-3 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-1 sm:space-y-2">
                     <p className="text-[11px] sm:text-xs font-extrabold leading-tight">
-                      Monthly <span className="text-slate-400 font-semibold">•</span> <span id="month-snapshot-label" className="text-slate-500 dark:text-slate-400 font-semibold">Selected Month</span>
+                      <span id="snapshot-title">Today&apos;s Snapshot</span> <span className="text-slate-400 font-semibold">•</span> <span id="snapshot-date" className="text-slate-500 dark:text-slate-400 font-semibold">Overview</span>
                     </p>
-                    <span id="month-snapshot-count" className="px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0 leading-none">0</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 sm:gap-2">
-                    <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Purchase</p>
-                      <p id="month-kpi-in" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                    <div className="grid grid-cols-3 gap-1 sm:gap-2">
+                      <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Purchase</p>
+                        <p id="kpi-in" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                      </div>
+                      <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Sell</p>
+                        <p id="kpi-out" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                      </div>
+                      <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-slate-500 leading-none">Balance</p>
+                        <p id="kpi-net" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                      </div>
                     </div>
-                    <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Sell</p>
-                      <p id="month-kpi-out" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
-                    </div>
-                    <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-slate-500 leading-none">Balance</p>
-                      <p id="month-kpi-net" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1 sm:gap-2">
-                    <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Collect</p>
-                      <p id="month-due-collect" className="text-[11px] sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-400 leading-tight break-words">₹0</p>
-                    </div>
-                    <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Pay</p>
-                      <p id="month-due-pay" className="text-[11px] sm:text-sm font-extrabold text-rose-700 dark:text-rose-400 leading-tight break-words">₹0</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 3. VERTICAL DATE SELECTION (COMPACT RECT TOGGLES OF SELECTED MONTH) */}
-                <div className="p-1.5 sm:p-2 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-                  <div className="flex items-center justify-between px-0.5 pb-1">
-                    <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none">Date</p>
-                    <p id="ledger-date-active" className="text-[9px] sm:text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 leading-none">—</p>
-                  </div>
-                  <div
-                    id="ledger-date-list"
-                    className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar py-0.5"
-                  ></div>
-                </div>
-
-                {/* 4. TODAY'S / SELECTED DATE SNAPSHOT */}
-                <div className="p-2 sm:p-3 rounded-xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-1 sm:space-y-2">
-                  <p className="text-[11px] sm:text-xs font-extrabold leading-tight">
-                    <span id="snapshot-title">Today&apos;s Snapshot</span> <span className="text-slate-400 font-semibold">•</span> <span id="snapshot-date" className="text-slate-500 dark:text-slate-400 font-semibold">Overview</span>
-                  </p>
-                  <div className="grid grid-cols-3 gap-1 sm:gap-2">
-                    <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Purchase</p>
-                      <p id="kpi-in" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
-                    </div>
-                    <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Sell</p>
-                      <p id="kpi-out" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
-                    </div>
-                    <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-slate-500 leading-none">Balance</p>
-                      <p id="kpi-net" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
+                    <div className="grid grid-cols-2 gap-1 sm:gap-2">
+                      <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Collect</p>
+                        <p id="day-due-collect" className="text-[11px] sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-400 leading-tight break-words">₹0</p>
+                      </div>
+                      <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Pay</p>
+                        <p id="day-due-pay" className="text-[11px] sm:text-sm font-extrabold text-rose-700 dark:text-rose-400 leading-tight break-words">₹0</p>
+                      </div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1 sm:gap-2">
-                    <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Collect</p>
-                      <p id="day-due-collect" className="text-[11px] sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-400 leading-tight break-words">₹0</p>
-                    </div>
-                    <div className="px-2 py-1 sm:p-2 rounded-lg sm:rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between gap-1">
-                      <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 leading-none">Pay</p>
-                      <p id="day-due-pay" className="text-[11px] sm:text-sm font-extrabold text-rose-700 dark:text-rose-400 leading-tight break-words">₹0</p>
-                    </div>
-                  </div>
-                </div>
               </div>
 
               {/* 5. Sticky All / Sell / Purchase Switcher */}

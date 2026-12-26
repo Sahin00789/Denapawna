@@ -40,6 +40,7 @@ let lastPublicBillsFingerprint = '';
 let lastObserversFingerprint = '';
 const lastStoreListingRowHashes = new Map<string, string>();
 const lastPublicBillRowHashes = new Map<string, string>();
+let lastSyncedObserverEmails: Set<string> | null = null;
 const cachedProfileSearches = new Map<string, { at: number; items: RegisteredUser[] }>();
 let cachedRegisteredUsers: { at: number; items: RegisteredUser[] } | null = null;
 let inFlightKhataFetch: Promise<any> | null = null;
@@ -84,6 +85,7 @@ export function resetSupabaseSyncCaches() {
   lastObserversFingerprint = '';
   lastStoreListingRowHashes.clear();
   lastPublicBillRowHashes.clear();
+  lastSyncedObserverEmails = null;
   cachedProfileSearches.clear();
   cachedRegisteredUsers = null;
   inFlightKhataFetch = null;
@@ -154,11 +156,10 @@ export async function findRegisteredUserByEmail(email: string): Promise<Register
   if (!supabase || profilesTableMissing) return null;
   const normalized = String(email || '').trim().toLowerCase();
   if (!normalized) return null;
-  const escaped = normalized.replace(/[\\%_]/g, '\\$&');
   const { data, error } = await supabase
     .from(PROFILES_TABLE)
     .select('id, email, name')
-    .ilike('email', escaped)
+    .eq('email', normalized)
     .limit(1)
     .maybeSingle();
   if (error) {
@@ -310,7 +311,10 @@ export async function syncPublicBillsToCloud(state: any): Promise<void> {
     }
   }
   const removedIds = Array.from(lastPublicBillRowHashes.keys()).filter((id) => !seen.has(id.toUpperCase()));
-  if (lastPublicBillRowHashes.size === 0 || removedIds.length > 0) {
+  if (lastPublicBillRowHashes.size > 0 && removedIds.length > 0) {
+    // Delete known removed bill IDs directly without an extra SELECT round-trip.
+    await supabase.from(PUBLIC_BILLS_TABLE).delete().eq('owner_id', userId).in('bill_id', removedIds);
+  } else if (lastPublicBillRowHashes.size === 0) {
     const { data: existing, error: selErr } = await supabase
       .from(PUBLIC_BILLS_TABLE)
       .select('bill_id')
@@ -321,7 +325,7 @@ export async function syncPublicBillsToCloud(state: any): Promise<void> {
     }
     const stale = (existing || []).map((r: any) => String(r.bill_id)).filter((id) => !seen.has(id.toUpperCase()));
     if (stale.length > 0) {
-      await supabase.from(PUBLIC_BILLS_TABLE).delete().in('bill_id', stale);
+      await supabase.from(PUBLIC_BILLS_TABLE).delete().eq('owner_id', userId).in('bill_id', stale);
     }
   }
   lastPublicBillRowHashes.clear();
@@ -372,20 +376,32 @@ export async function syncObserversToCloud(observers: any[]): Promise<void> {
     }
   }
   const keepEmails = new Set(clean.map((o) => o.observer_email));
-  const { data: existing, error: selErr } = await supabase
-    .from(OBSERVERS_TABLE)
-    .select('id, observer_email')
-    .eq('owner_id', userId);
-  if (selErr) {
-    if (isMissingTableError(selErr)) observersTableMissing = true;
-    return;
+  if (lastSyncedObserverEmails !== null) {
+    const removedEmails = Array.from(lastSyncedObserverEmails).filter((em) => !keepEmails.has(em));
+    if (removedEmails.length > 0) {
+      await supabase
+        .from(OBSERVERS_TABLE)
+        .delete()
+        .eq('owner_id', userId)
+        .in('observer_email', removedEmails);
+    }
+  } else {
+    const { data: existing, error: selErr } = await supabase
+      .from(OBSERVERS_TABLE)
+      .select('id, observer_email')
+      .eq('owner_id', userId);
+    if (selErr) {
+      if (isMissingTableError(selErr)) observersTableMissing = true;
+      return;
+    }
+    const staleIds = (existing || [])
+      .filter((r: any) => !keepEmails.has(String(r.observer_email || '').trim().toLowerCase()))
+      .map((r: any) => r.id);
+    if (staleIds.length > 0) {
+      await supabase.from(OBSERVERS_TABLE).delete().in('id', staleIds);
+    }
   }
-  const staleIds = (existing || [])
-    .filter((r: any) => !keepEmails.has(String(r.observer_email || '').trim().toLowerCase()))
-    .map((r: any) => r.id);
-  if (staleIds.length > 0) {
-    await supabase.from(OBSERVERS_TABLE).delete().in('id', staleIds);
-  }
+  lastSyncedObserverEmails = keepEmails;
   lastObserversFingerprint = fingerprint;
 }
 
@@ -397,7 +413,7 @@ export async function fetchSharedKhatasFromCloud(): Promise<Array<{ id: string; 
   const { data: grants, error: grantErr } = await supabase
     .from(OBSERVERS_TABLE)
     .select('id, owner_id, role')
-    .ilike('observer_email', user.email.toLowerCase());
+    .eq('observer_email', user.email.toLowerCase());
   if (grantErr) {
     if (isMissingTableError(grantErr)) observersTableMissing = true;
     return [];
@@ -564,10 +580,12 @@ export async function syncStoreListingsToCloud(state: any): Promise<boolean> {
       }
     }
 
-    // Only query existing IDs for pruning on initial sync or when a product was deleted/deactivated.
+    // Only query existing IDs for pruning on initial sync; otherwise delete removedLocal directly.
     const keepIds = new Set(activeProducts.map((p) => `${userId}:${p.id}`));
     const removedLocal = Array.from(lastStoreListingRowHashes.keys()).filter((id) => !keepIds.has(id));
-    if (lastStoreListingRowHashes.size === 0 || removedLocal.length > 0) {
+    if (lastStoreListingRowHashes.size > 0 && removedLocal.length > 0) {
+      await supabase.from(STORE_LISTINGS_TABLE).delete().eq('owner_id', userId).in('id', removedLocal);
+    } else if (lastStoreListingRowHashes.size === 0) {
       const { data: existing, error: selErr } = await supabase
         .from(STORE_LISTINGS_TABLE)
         .select('id')
@@ -578,7 +596,7 @@ export async function syncStoreListingsToCloud(state: any): Promise<boolean> {
       }
       const staleIds = (existing || []).map((r: any) => String(r.id)).filter((id) => !keepIds.has(id));
       if (staleIds.length > 0) {
-        await supabase.from(STORE_LISTINGS_TABLE).delete().in('id', staleIds);
+        await supabase.from(STORE_LISTINGS_TABLE).delete().eq('owner_id', userId).in('id', staleIds);
       }
     }
     lastStoreListingRowHashes.clear();

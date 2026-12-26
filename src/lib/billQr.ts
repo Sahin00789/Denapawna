@@ -1,23 +1,27 @@
-import QRCodeStyling from 'qr-code-styling';
-
 /** Renders `data` (typically a full URL) as a styled QR code into `container`. */
 export function mountQrCode(container: HTMLElement | null, data: string, size = 132): (() => void) | undefined {
   if (!container || !data) return undefined;
+  let cancelled = false;
   container.innerHTML = '';
-  const qr = new QRCodeStyling({
-    width: size,
-    height: size,
-    type: 'svg',
-    data,
-    margin: 6,
-    qrOptions: { errorCorrectionLevel: 'M' },
-    dotsOptions: { type: 'rounded', color: '#065f46' },
-    cornersSquareOptions: { type: 'extra-rounded', color: '#047857' },
-    cornersDotOptions: { type: 'dot', color: '#10b981' },
-    backgroundOptions: { color: '#ffffff' },
+  void import('qr-code-styling').then(({ default: QRCodeStyling }) => {
+    if (cancelled) return;
+    container.innerHTML = '';
+    const qr = new QRCodeStyling({
+      width: size,
+      height: size,
+      type: 'svg',
+      data,
+      margin: 6,
+      qrOptions: { errorCorrectionLevel: 'M' },
+      dotsOptions: { type: 'rounded', color: '#065f46' },
+      cornersSquareOptions: { type: 'extra-rounded', color: '#047857' },
+      cornersDotOptions: { type: 'dot', color: '#10b981' },
+      backgroundOptions: { color: '#ffffff' },
+    });
+    qr.append(container);
   });
-  qr.append(container);
   return () => {
+    cancelled = true;
     container.innerHTML = '';
   };
 }

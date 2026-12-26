@@ -37,7 +37,8 @@ export default function TxDetailModal() {
                 <span id="txd-notes" className="font-medium">-</span>
               </div>
               <div className="pt-1 flex gap-2">
-                <button type="button" data-onclick="deleteCurrentTx()" className="flex-1 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-bold transition cursor-pointer">Delete</button>
+                <button type="button" data-onclick="deleteCurrentTx()" className="py-2.5 px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-bold transition cursor-pointer shrink-0">Delete</button>
+                <button type="button" id="txd-repeat-btn" data-onclick="duplicateCurrentTx()" className="flex-1 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition cursor-pointer">Repeat</button>
                 <button type="button" data-onclick="closeModal('tx-detail-modal')" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Close</button>
               </div>
             </div>

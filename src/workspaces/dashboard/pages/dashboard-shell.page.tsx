@@ -50,7 +50,7 @@ export default function DashboardShellPage() {
         </header>
 
         {/* MAIN CONTENT */}
-        <main className="flex-1 w-full pb-20 sm:pb-24">
+        <main className="flex-1 w-full pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-24">
           <LedgerPage />
           <StockPage />
           <AnalyticsPage />
@@ -63,7 +63,7 @@ export default function DashboardShellPage() {
         </main>
 
         {/* FLOATING ADD BUTTON (LEDGER ONLY) */}
-        <button id="fab-add" type="button" data-onclick="openActiveLedgerModal()" aria-label="Add Entry" className="hidden fixed bottom-4 right-4 z-20 px-3.5 h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-xl items-center gap-1.5 transition cursor-pointer">
+        <button id="fab-add" type="button" data-onclick="openActiveLedgerModal()" aria-label="Add Entry" className="hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 z-20 px-3.5 sm:px-4 h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-xl items-center gap-1.5 transition cursor-pointer">
           <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
           <span id="fab-label">Purchase</span>
         </button>

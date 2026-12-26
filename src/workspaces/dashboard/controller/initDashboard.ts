@@ -8,7 +8,6 @@ import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
 import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
 import { createUserStickerJpgBlob, downloadUserStickerPng, getUserStickerFilename } from '../../../lib/userSticker';
-import { createProductStickerCanvas, downloadProductSticker, printProductSticker } from '../../../lib/sticker';
 import { BARCODE_OPEN_EVENT, BARCODE_SCANNED_EVENT } from '../modals/barcode-scanner.modal';
 import {
   addProductBatch,
@@ -94,7 +93,6 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let userQrCleanup: (() => void) | undefined;
   let scannedUserResult: { name: string; email: string; isRegistered: boolean } | null = null;
   let userQrScanTarget: 'profile' | 'tx' | 'observer' = 'profile';
-  let currentStickerProductId: string | null = null;
 
   const uid = () => 'id_' + Math.random().toString(36).slice(2, 9);
   const nameFromEmail = (email) => {
@@ -846,7 +844,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     document.querySelectorAll('[data-view]').forEach((el) => {
       const btn = el as HTMLElement;
       const v = btn.getAttribute('data-view');
-      if (!v || v === 'ledger' || v === 'customers' || v === 'suppliers' || btn.hasAttribute('data-io-tab') || v === 'business' || v === 'profile') return;
+      if (!v || v === 'ledger' || btn.hasAttribute('data-io-tab') || v === 'business' || v === 'profile') return;
       const active = currentView === v;
       btn.classList.toggle('bg-emerald-50', active);
       btn.classList.toggle('text-emerald-700', active);
@@ -1933,7 +1931,61 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       : '';
     document.getElementById('txd-particulars').textContent = formatTxParticulars(t) || settlementInfo || 'General Entry';
     document.getElementById('txd-notes').textContent = t.notes || '—';
+    const repeatBtn = document.getElementById('txd-repeat-btn');
+    if (repeatBtn) repeatBtn.classList.toggle('hidden', Boolean(t.isDueSettlement));
     openModal('tx-detail-modal');
+  }
+  function duplicateCurrentTx() {
+    const t = state.transactions.find(x => x.id === currentDetailTxId);
+    if (!t || t.isDueSettlement) {
+      showToast('Only Purchase/Sell entries can be repeated');
+      return;
+    }
+    const targetType: 'in' | 'out' = (!state.hasBusiness && t.type === 'out') ? 'in' : (t.type === 'out' ? 'out' : 'in');
+    closeModal('tx-detail-modal');
+    openActiveLedgerModal(targetType);
+    if (t.partyEmail && isValidEmail(t.partyEmail)) {
+      const isReg = getRegisteredUserMap().has(normalizePartyText(t.partyEmail));
+      selectUserSuggestion('tx', t.party || t.partyEmail, t.partyEmail, isReg);
+    }
+    const copyDate = selectedLedgerDate || todayISO();
+    if (Array.isArray(t.items) && t.items.length > 0) {
+      txItems = t.items.map((it: any) => ({
+        itemId: it.itemId || '',
+        itemName: String(it.itemName || 'Item'),
+        qty: Math.max(0.001, Number(it.qty) || 1),
+        price: Math.max(0, Number(it.price) || 0),
+        unit: String(it.unit || 'pcs'),
+        ...(it.purchaseRate !== undefined ? { purchaseRate: Math.max(0, Number(it.purchaseRate) || 0) } : {}),
+        ...(it.sellingRate !== undefined ? { sellingRate: Math.max(0, Number(it.sellingRate) || 0) } : {}),
+      }));
+      renderTxItems();
+    } else if (Number(t.amount) > 0) {
+      const rawPays = Array.isArray(t.payments)
+        ? t.payments.filter((p: any) => Number(p?.amount) > 0 && p?.mode && p.mode !== 'Credit')
+        : [];
+      txDatedPayments = rawPays.length > 0
+        ? rawPays.map((p: any) => ({
+            date: copyDate,
+            mode: PAYMENT_MODE_OPTIONS.includes(String(p.mode)) ? String(p.mode) : 'Cash',
+            amount: Math.round(Number(p.amount) * 100) / 100,
+          }))
+        : [{
+            date: copyDate,
+            mode: PAYMENT_MODE_OPTIONS.includes(String(t.mode)) ? String(t.mode) : 'Cash',
+            amount: Math.round(Number(t.amount) * 100) / 100,
+          }];
+      renderTxDatedPayments();
+    }
+    if (t.discount && Number(t.discount.value) > 0) {
+      setTxDiscountType(t.discount.type === 'percent' ? 'percent' : 'flat');
+      const discValEl = document.getElementById('tx-discount-value') as HTMLInputElement | null;
+      if (discValEl) discValEl.value = String(t.discount.value);
+    }
+    const notesEl = document.getElementById('tx-notes') as HTMLInputElement | null;
+    if (notesEl) notesEl.value = String(t.notes || '');
+    syncTxAmount();
+    showToast('Entry copied — review & save');
   }
   function deleteCurrentTx() {
     const t = state.transactions.find(x => x.id === currentDetailTxId);
@@ -2030,7 +2082,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     openModal('bill-modal');
     billQrCleanup?.();
-    billQrCleanup = mountBillQr(document.getElementById('bill-qr'), fullUrl, 112);
+    billQrCleanup = mountBillQr(document.getElementById('bill-qr'), fullUrl, 68);
   }
   function openBillForTx(id: string) {
     const t = state.transactions.find(x => x.id === id); if (!t) return;
@@ -2516,67 +2568,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <span>Stock value: <b class="text-slate-700 dark:text-slate-200">${formatINR(p.stockValue)}</b></span>
             ${p.mrp > 0 ? `<span>MRP: <b>${formatINR(p.mrp)}</b></span>` : ''}
           </div>
-          <div class="grid grid-cols-3 gap-1.5">
+          <div class="grid grid-cols-2 gap-2">
             <button type="button" onclick="openRateModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition cursor-pointer">Rate</button>
             <button type="button" onclick="openStockLedgerModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition cursor-pointer">Batches</button>
-            <button type="button" onclick="openProductStickerModal(${jsArg(p.id)})" title="Preview and download 4×6 price sticker" class="py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition cursor-pointer">Sticker</button>
           </div>
         </div>`;
     }).join('');
-  }
-
-  function getStickerBusiness() {
-    return {
-      name: String(state.business?.name || 'Denapawna Store'),
-      phone: String(state.business?.phone || state.user?.phone || ''),
-      address: String(state.business?.address || ''),
-      city: String(state.business?.city || ''),
-      pincode: String(state.business?.pincode || ''),
-    };
-  }
-
-  function getCurrentStickerProduct(): ProductRecord | undefined {
-    return (state.products as ProductRecord[]).find((p) => p.id === currentStickerProductId);
-  }
-
-  async function openProductStickerModal(productId: string) {
-    const product = (state.products as ProductRecord[]).find((p) => p.id === productId);
-    if (!product) { showToast('Product not found', 'error'); return; }
-    currentStickerProductId = productId;
-    const titleEl = document.getElementById('sticker-modal-title');
-    if (titleEl) titleEl.textContent = `${product.name} • 4×6 Sticker`;
-    const imgEl = document.getElementById('sticker-preview-img') as HTMLImageElement | null;
-    try {
-      const canvas = await createProductStickerCanvas(product, getStickerBusiness());
-      if (imgEl) imgEl.src = canvas.toDataURL('image/png');
-      openModal('sticker-modal');
-    } catch (err) {
-      console.warn('Product sticker preview failed:', err);
-      showToast('Could not render sticker preview', 'error');
-    }
-  }
-
-  async function downloadCurrentProductSticker() {
-    const product = getCurrentStickerProduct();
-    if (!product) { showToast('Select a product first', 'error'); return; }
-    try {
-      await downloadProductSticker(product, getStickerBusiness());
-      showToast('4×6 sticker downloaded');
-    } catch (err) {
-      console.warn('Product sticker download failed:', err);
-      showToast('Could not download sticker. Try again.', 'error');
-    }
-  }
-
-  async function printCurrentProductSticker() {
-    const product = getCurrentStickerProduct();
-    if (!product) { showToast('Select a product first', 'error'); return; }
-    try {
-      await printProductSticker(product, getStickerBusiness());
-    } catch (err) {
-      console.warn('Product sticker print failed:', err);
-      showToast('Could not print sticker. Allow pop-ups and try again.', 'error');
-    }
   }
 
   function setProductSourceType(src: SourceType) {
@@ -2653,6 +2650,25 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       if (searchEl) searchEl.value = code;
       renderItemPicker();
       showToast(`No product matches "${code}"`);
+      return;
+    }
+    if (target === 'stock') {
+      const codeLower = code.toLowerCase();
+      const match = (state.products as ProductRecord[]).find(
+        p => p.isActive !== false && (
+          (p.barcode && p.barcode.toLowerCase() === codeLower) ||
+          (p.sku && p.sku.toLowerCase() === codeLower)
+        ),
+      );
+      if (match) {
+        openStockLedgerModal(match.id);
+        showToast(`Opened "${match.name}"`);
+        return;
+      }
+      openProductModal('');
+      const barcodeInput = document.getElementById('prod-barcode') as HTMLInputElement | null;
+      if (barcodeInput) barcodeInput.value = code;
+      showToast(`New barcode: ${code}`);
     }
   }
   let modalProductImages: string[] = [];
@@ -4955,7 +4971,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openProductStickerModal, downloadCurrentProductSticker, printCurrentProductSticker, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

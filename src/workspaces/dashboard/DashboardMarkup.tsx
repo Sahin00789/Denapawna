@@ -5,7 +5,6 @@ import TxEntryModal from './modals/tx-entry.modal';
 import ItemPickerModal from './modals/item-picker.modal';
 import TxDetailModal from './modals/tx-detail.modal';
 import BillModal from './modals/bill.modal';
-import StickerModal from './modals/sticker.modal';
 import MultiBillModal from './modals/multi-bill.modal';
 import ProductModal from './modals/product.modal';
 import CategoryModal from './modals/category.modal';
@@ -31,7 +30,6 @@ export default function DashboardMarkup() {
       <ItemPickerModal />
       <TxDetailModal />
       <BillModal />
-      <StickerModal />
       <MultiBillModal />
       <ProductModal />
       <CategoryModal />

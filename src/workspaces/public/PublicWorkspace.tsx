@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, domAnimation, LazyMotion, m } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
 import HomePage from './pages/home.page';
 import AboutPage from './pages/about.page';
 import TermsPage from './pages/terms.page';
 import PrivacyPage from './pages/privacy.page';
 import ProductsPortalPage from './pages/products.page';
+
+const CURRENT_YEAR = new Date().getFullYear();
 
 const navLinks = [
   { href: '/', label: 'Home', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
@@ -30,6 +32,7 @@ export default function PublicWorkspace() {
   const page = resolvePublicPage(window.location.pathname);
 
   return (
+    <LazyMotion features={domAnimation} strict>
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
@@ -89,7 +92,7 @@ export default function PublicWorkspace() {
 
         <AnimatePresence initial={false}>
           {menuOpen && (
-            <motion.nav
+            <m.nav
               id="public-mobile-nav"
               key="public-mobile-nav"
               initial={{ height: 0, opacity: 0 }}
@@ -129,13 +132,13 @@ export default function PublicWorkspace() {
                   <span>{user ? 'Dashboard' : 'Sign in'}</span>
                 </a>
               </div>
-            </motion.nav>
+            </m.nav>
           )}
         </AnimatePresence>
       </header>
 
       <AnimatePresence mode="wait">
-        <motion.main
+        <m.main
           key={page}
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -148,12 +151,12 @@ export default function PublicWorkspace() {
           {page === 'about' && <AboutPage />}
           {page === 'terms' && <TermsPage />}
           {page === 'privacy' && <PrivacyPage />}
-        </motion.main>
+        </m.main>
       </AnimatePresence>
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6 sm:px-6 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-slate-500">© {new Date().getFullYear()} Denapawna. Simple digital khata &amp; inventory.</p>
+          <p className="text-xs text-slate-500">© {CURRENT_YEAR} Denapawna. Simple digital khata &amp; inventory.</p>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             {navLinks.filter((l) => l.href !== '/').map((link) => (
               <a key={link.href} href={link.href} className="text-xs text-slate-500 transition hover:text-emerald-700">
@@ -165,5 +168,6 @@ export default function PublicWorkspace() {
         </div>
       </footer>
     </div>
+    </LazyMotion>
   );
 }

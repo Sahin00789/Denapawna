@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import jsQR from 'jsqr';
+
+type JsQrFn = typeof import('jsqr').default;
+let jsQrLoader: Promise<JsQrFn> | null = null;
+function loadJsQr(): Promise<JsQrFn> {
+  if (!jsQrLoader) {
+    jsQrLoader = import('jsqr').then((m) => m.default);
+  }
+  return jsQrLoader;
+}
 
 interface QrScannerProps {
   onScan: (value: string) => void;
@@ -110,6 +118,7 @@ export default function QrScanner({
         scanningRef.current = true;
 
         const detector = wantsBarcode ? await createBarcodeDetector() : null;
+        const jsQR = detector ? null : await loadJsQr();
         if (sessionId !== sessionIdRef.current || !scanningRef.current) {
           return;
         }
@@ -142,7 +151,7 @@ export default function QrScanner({
                     }
                   }).catch(() => {}).finally(() => { busyDetect = false; });
                 }
-              } else if (canvas) {
+              } else if (canvas && jsQR) {
                 const scale = Math.min(1, 640 / Math.max(vw, vh));
                 canvas.width = Math.round(vw * scale);
                 canvas.height = Math.round(vh * scale);
@@ -227,6 +236,7 @@ export default function QrScanner({
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       bitmap.close?.();
       const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const jsQR = await loadJsQr();
       const code = jsQR(image.data, image.width, image.height);
       if (code?.data) {
         onScanRef.current(code.data.trim());

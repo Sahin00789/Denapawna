@@ -142,11 +142,13 @@ body { margin: 0; }
 /* ---------------- MODALS (OPEN & CLOSE) ---------------- */
 [id$="-modal"]:not(.hidden) {
   animation: backdropIn 0.18s ease-out both;
+  overscroll-behavior: contain;
 }
 
 [id$="-modal"]:not(.hidden) > div {
   animation: modalPopIn 0.26s var(--ease-out-expo) both;
   will-change: transform, opacity;
+  max-height: 92dvh;
 }
 
 [id$="-modal"].is-closing {
@@ -225,6 +227,13 @@ body { margin: 0; }
 #monitored-list > *:nth-child(n+6),
 #customers-list > *:nth-child(n+6),
 #suppliers-list > *:nth-child(n+6) { animation-delay: 140ms; }
+
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
+}
 
 /* ---------------- TACTILE MICRO-INTERACTIONS ---------------- */
 button,
@@ -372,7 +381,7 @@ html, body {
   #bill-print-area .bill-sheet #bill-qr { width: 64px !important; height: 64px !important; }
   #bill-print-area .bill-sheet .bill-no-break { break-inside: avoid; page-break-inside: avoid; }
   /* Neutralize dark theme backgrounds/borders when printing from a dark session */
-  #bill-print-area [class*="dark:bg-"] { background-color: transparent !important; background-image: none !important; }
+  #bill-print-area [class*="dark:bg-"] { background-color: transparent !important; }
   #bill-print-area [class*="dark:border-"] { border-color: #cbd5e1 !important; }
   #bill-print-area [class*="dark:text-slate-400"],
   #bill-print-area [class*="dark:text-slate-300"],

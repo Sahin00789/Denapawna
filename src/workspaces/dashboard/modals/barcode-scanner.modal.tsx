@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import QrScanner from '../../../components/QrScanner';
+import { lazy, Suspense, useEffect, useState } from 'react';
+
+const QrScanner = lazy(() => import('../../../components/QrScanner'));
 
 export const BARCODE_OPEN_EVENT = 'denapawna:open-barcode-scanner';
 export const BARCODE_CLOSE_EVENT = 'denapawna:close-barcode-scanner';
@@ -28,18 +29,20 @@ export default function BarcodeScannerModal() {
   if (!open) return null;
 
   return (
-    <QrScanner
-      mode="barcode"
-      title="Scan Product Barcode"
-      subtitle="Point at barcode or QR"
-      ariaLabel="Scan product barcode"
-      onClose={() => setOpen(false)}
-      onScan={(raw) => {
-        setOpen(false);
-        window.dispatchEvent(new CustomEvent(BARCODE_SCANNED_EVENT, {
-          detail: { raw, target },
-        }));
-      }}
-    />
+    <Suspense fallback={null}>
+      <QrScanner
+        mode="barcode"
+        title="Scan Product Barcode"
+        subtitle="Point at barcode or QR"
+        ariaLabel="Scan product barcode"
+        onClose={() => setOpen(false)}
+        onScan={(raw) => {
+          setOpen(false);
+          window.dispatchEvent(new CustomEvent(BARCODE_SCANNED_EVENT, {
+            detail: { raw, target },
+          }));
+        }}
+      />
+    </Suspense>
   );
 }
