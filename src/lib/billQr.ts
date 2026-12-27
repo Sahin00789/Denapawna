@@ -11,7 +11,7 @@ export function mountQrCode(container: HTMLElement | null, data: string, size = 
       height: size,
       type: 'svg',
       data,
-      margin: 6,
+      margin: size <= 80 ? 2 : 6,
       qrOptions: { errorCorrectionLevel: 'M' },
       dotsOptions: { type: 'rounded', color: '#065f46' },
       cornersSquareOptions: { type: 'extra-rounded', color: '#047857' },
@@ -19,6 +19,13 @@ export function mountQrCode(container: HTMLElement | null, data: string, size = 
       backgroundOptions: { color: '#ffffff' },
     });
     qr.append(container);
+    const svg = container.querySelector('svg');
+    if (svg) {
+      if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+      svg.style.width = '100%';
+      svg.style.height = '100%';
+      svg.style.display = 'block';
+    }
   });
   return () => {
     cancelled = true;

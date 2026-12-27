@@ -5,6 +5,46 @@ export interface BillSheetOptions {
   fullUrl?: string;
 }
 
+function getLineTaxSplits(
+  grossAmount: number,
+  discountScale: number,
+  itemTaxRate: unknown,
+  tax: BillSnapshot['tax'],
+) {
+  const supplyType: 'intra' | 'inter' = tax?.supplyType === 'inter' ? 'inter' : 'intra';
+  const isInclusive = tax?.mode === 'inclusive';
+  const itemOverride = Number(itemTaxRate);
+  const useItemOverride = Number.isFinite(itemOverride) && itemOverride > 0;
+  const globalRate = Number(tax?.rate || 0);
+
+  let cgstPct = 0;
+  let sgstPct = 0;
+  let igstPct = 0;
+  if (useItemOverride) {
+    if (supplyType === 'inter') igstPct = itemOverride;
+    else {
+      cgstPct = Math.round((itemOverride / 2) * 100) / 100;
+      sgstPct = Math.round((itemOverride / 2) * 100) / 100;
+    }
+  } else if (supplyType === 'inter') {
+    igstPct = tax?.igstRate !== undefined ? Number(tax.igstRate || 0) : globalRate;
+  } else {
+    const half = Math.round((globalRate / 2) * 100) / 100;
+    cgstPct = tax?.cgstRate !== undefined ? Number(tax.cgstRate || 0) : half;
+    sgstPct = tax?.sgstRate !== undefined ? Number(tax.sgstRate || 0) : half;
+  }
+
+  const totalPct = cgstPct + sgstPct + igstPct;
+  const netBase = grossAmount * discountScale;
+  const taxable = isInclusive && totalPct > 0 ? netBase / (1 + totalPct / 100) : netBase;
+  const taxAmt = totalPct > 0 ? (isInclusive ? netBase - taxable : taxable * (totalPct / 100)) : 0;
+  const cgst = totalPct > 0 ? taxAmt * (cgstPct / totalPct) : 0;
+  const sgst = totalPct > 0 ? taxAmt * (sgstPct / totalPct) : 0;
+  const igst = totalPct > 0 ? taxAmt * (igstPct / totalPct) : 0;
+  const lineTotal = isInclusive ? netBase : taxable + taxAmt;
+  return { taxable, taxAmt, cgst, sgst, igst, cgstPct, sgstPct, igstPct, totalPct, lineTotal };
+}
+
 export function getBillTotals(bill: BillSnapshot) {
   const multi = isMultiBill(bill);
   const totalIn = Number(bill.totalIn || 0);
@@ -17,20 +57,73 @@ export function getBillTotals(bill: BillSnapshot) {
   }
   const subtotal = Number(bill.amount || 0);
   const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
-  const taxRate = Number(tax.rate || 0);
+  const globalTaxRate = Number(tax.rate || 0);
+  const supplyType: 'intra' | 'inter' = tax.supplyType === 'inter' ? 'inter' : 'intra';
+  const itemsList = Array.isArray(bill.items) ? bill.items : [];
+  const hasAnyItemTax = itemsList.some((it) => Number(it.taxRate || 0) > 0);
   let grandTotal = subtotal;
   let taxHtml = '';
   let hasTax = false;
-  if (tax.enabled && taxRate > 0) {
+  if (tax.enabled && (globalTaxRate > 0 || hasAnyItemTax)) {
     hasTax = true;
-    if (tax.mode === 'exclusive') {
-      const taxAmt = subtotal * (taxRate / 100);
-      grandTotal = subtotal + taxAmt;
-      taxHtml = `<div class="flex justify-between text-slate-600 dark:text-slate-300"><span>${escapeHtml(tax.label)} (${taxRate}%)</span><span class="font-semibold">${formatINR(taxAmt)}</span></div>`;
+    const isInclusive = tax.mode === 'inclusive';
+    let taxableValue = 0;
+    let totalTax = 0;
+    let cgstAmt = 0;
+    let sgstAmt = 0;
+    let igstAmt = 0;
+    const usedRates = new Set<number>();
+    const usedCgstRates = new Set<number>();
+    const usedSgstRates = new Set<number>();
+    const usedIgstRates = new Set<number>();
+
+    const accumulate = (res: ReturnType<typeof getLineTaxSplits>) => {
+      taxableValue += res.taxable;
+      totalTax += res.taxAmt;
+      cgstAmt += res.cgst;
+      sgstAmt += res.sgst;
+      igstAmt += res.igst;
+      usedRates.add(res.totalPct);
+      usedCgstRates.add(res.cgstPct);
+      usedSgstRates.add(res.sgstPct);
+      usedIgstRates.add(res.igstPct);
+    };
+
+    if (itemsList.length > 0 && !multi) {
+      const discAmt = Number(bill.discount?.amount || 0);
+      const rawSubtotal = bill.subtotal !== undefined && Number(bill.subtotal) > 0 ? Number(bill.subtotal) : (subtotal + discAmt);
+      const discountScale = rawSubtotal > 0 ? subtotal / rawSubtotal : 1;
+      itemsList.forEach((it) => {
+        accumulate(getLineTaxSplits(Number(it.price || 0) * Number(it.qty || 0), discountScale, it.taxRate, tax));
+      });
     } else {
-      const taxAmt = subtotal - (subtotal / (1 + taxRate / 100));
-      taxHtml = `<div class="flex justify-between text-slate-500"><span>Includes ${escapeHtml(tax.label)} (${taxRate}%)</span><span>${formatINR(taxAmt)}</span></div>`;
+      accumulate(getLineTaxSplits(subtotal, 1, undefined, tax));
     }
+
+    if (!isInclusive) grandTotal = subtotal + totalTax;
+    const singleRate = usedRates.size === 1 ? Array.from(usedRates)[0] : null;
+    const singleCgst = usedCgstRates.size === 1 ? Array.from(usedCgstRates)[0] : null;
+    const singleSgst = usedSgstRates.size === 1 ? Array.from(usedSgstRates)[0] : null;
+    const singleIgst = usedIgstRates.size === 1 ? Array.from(usedIgstRates)[0] : null;
+    const taxTitle = escapeHtml(tax.label || 'GST');
+    const rateBadge = singleRate !== null ? `${singleRate}%` : 'Item-wise';
+    taxHtml = `
+      <div class="p-2.5 rounded-lg bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 space-y-1 text-[11px]">
+        <div class="flex items-center justify-between text-[9px] font-extrabold uppercase tracking-wider text-slate-400 pb-0.5 border-b border-slate-200/70 dark:border-slate-700/70">
+          <span>${taxTitle} Breakdown (${rateBadge}${isInclusive ? ' Incl.' : ''})</span>
+          <span>${supplyType === 'inter' ? 'Inter-State' : 'Intra-State'}</span>
+        </div>
+        <div class="flex justify-between text-slate-600 dark:text-slate-300"><span>Taxable Value</span><span class="font-semibold">${formatINR(taxableValue)}</span></div>
+        ${supplyType === 'inter'
+          ? `<div class="flex justify-between text-slate-600 dark:text-slate-300"><span>IGST${singleIgst !== null ? ` (${singleIgst}%)` : ''}</span><span class="font-semibold">${formatINR(igstAmt)}</span></div>`
+          : `<div class="flex justify-between text-slate-600 dark:text-slate-300"><span>CGST${singleCgst !== null ? ` (${singleCgst}%)` : ''}</span><span class="font-semibold">${formatINR(cgstAmt)}</span></div>
+             <div class="flex justify-between text-slate-600 dark:text-slate-300"><span>SGST${singleSgst !== null ? ` (${singleSgst}%)` : ''}</span><span class="font-semibold">${formatINR(sgstAmt)}</span></div>
+             <div class="flex justify-between text-slate-400"><span>IGST (0%)</span><span>${formatINR(0)}</span></div>`}
+        <div class="flex justify-between font-bold text-slate-800 dark:text-slate-100 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+          <span>Total ${taxTitle}${isInclusive ? ' (Included)' : ''}</span>
+          <span>${formatINR(totalTax)}</span>
+        </div>
+      </div>`;
   }
   return { subtotal, grandTotal, taxHtml, hasTax, isMixed: false, totalIn, totalOut, netBalance };
 }
@@ -60,14 +153,17 @@ function buildPaymentsSectionHtml(
   const totalPaid = paymentsList.reduce((s, p) => s + (isCreditMode(p.mode) ? 0 : p.amount), 0);
   const totalCredit = paymentsList.reduce((s, p) => s + (isCreditMode(p.mode) ? p.amount : 0), 0);
 
-  // For a single full payment, render a clean 1-line strip (avoids repeating date & total in a table).
   if (paymentsList.length === 1) {
     const p = paymentsList[0];
     const isCredit = isCreditMode(p.mode);
+    const payDateTime = p.date ? formatBillDateTime(p.date, p.time) : '';
     return `
       <div class="px-3 py-2 rounded-lg border ${theme.borderCls} ${theme.headBgCls} flex items-center justify-between gap-2 text-[11px]">
-        <span class="font-bold uppercase tracking-wider text-[10px] ${theme.headTextCls}">Payment</span>
-        <span class="font-extrabold ${isCredit ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-100'}">${escapeHtml(p.mode)}${isCredit ? ' (Due)' : ' • Paid'}</span>
+        <div class="min-w-0">
+          <span class="font-bold uppercase tracking-wider text-[10px] ${theme.headTextCls}">Payment</span>
+          ${payDateTime ? `<p class="text-[10px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">${escapeHtml(payDateTime)}</p>` : ''}
+        </div>
+        <span class="font-extrabold shrink-0 ${isCredit ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-100'}">${escapeHtml(p.mode)}${isCredit ? ' (Due)' : ' • Paid'}</span>
       </div>`;
   }
 
@@ -113,6 +209,8 @@ function buildItemsTableHtml(
     rateLabel: string;
     emptyLabel: string;
     subtotal: number;
+    rawSubtotal: number;
+    hasTax: boolean;
   },
 ): string {
   const itemsList = Array.isArray(bill.items) && bill.items.length > 0 ? bill.items : [];
@@ -151,6 +249,87 @@ function buildItemsTableHtml(
           </tr>
         </thead>
         <tbody>${txRows}</tbody>
+      </table>`;
+  }
+
+  const tax = bill.tax || { enabled: false, label: 'GST', rate: 0, mode: 'exclusive', number: '' };
+  const globalTaxRate = Number(tax.rate || 0);
+  const showItemTaxCols = opts.hasTax;
+  const supplyType: 'intra' | 'inter' = tax.supplyType === 'inter' ? 'inter' : 'intra';
+  const isInclusive = tax.mode === 'inclusive';
+  const discountScale = opts.rawSubtotal > 0 ? opts.subtotal / opts.rawSubtotal : 1;
+
+  if (showItemTaxCols) {
+    let sumCgst = 0;
+    let sumSgst = 0;
+    let sumIgst = 0;
+    let sumTotal = 0;
+    const renderTaxCell = (amt: number, pct: number) => amt > 0.0001
+      ? `<td class="py-2 px-1 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap leading-tight">${formatINR(amt)}<span class="block text-[8px] text-slate-400">${pct}%</span></td>`
+      : `<td class="py-2 px-1 text-center text-slate-300 dark:text-slate-600">—</td>`;
+
+    const taxRows = itemsList.length > 0
+      ? itemsList.map((it, idx) => {
+          const qty = Number(it.qty || 0);
+          const rate = Number(it.price || 0);
+          const t = getLineTaxSplits(rate * qty, discountScale, it.taxRate, tax);
+          sumCgst += t.cgst;
+          sumSgst += t.sgst;
+          sumIgst += t.igst;
+          sumTotal += t.lineTotal;
+          return `<tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800 text-[10px]">
+            <td class="py-2 pl-2 pr-0.5 text-slate-400 font-semibold">${idx + 1}</td>
+            <td class="py-2 pr-1 font-semibold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(it.itemName)}${it.hsnCode ? `<span class="block text-[8px] font-mono text-slate-400">HSN ${escapeHtml(it.hsnCode)}</span>` : ''}</td>
+            <td class="py-2 px-1 text-center text-slate-600 dark:text-slate-300 whitespace-nowrap">${qty}${it.unit ? ` <span class="text-[9px] text-slate-400">${escapeHtml(it.unit)}</span>` : ''}</td>
+            <td class="py-2 px-1 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">${formatINR(rate)}</td>
+            ${renderTaxCell(t.cgst, t.cgstPct)}
+            ${renderTaxCell(t.sgst, t.sgstPct)}
+            ${renderTaxCell(t.igst, t.igstPct)}
+            <td class="py-2 pl-1 pr-2 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(t.lineTotal)}</td>
+          </tr>`;
+        }).join('')
+      : (() => {
+          const t = getLineTaxSplits(opts.subtotal, 1, undefined, tax);
+          sumCgst = t.cgst;
+          sumSgst = t.sgst;
+          sumIgst = t.igst;
+          sumTotal = t.lineTotal;
+          return `<tr class="border-t border-slate-100 dark:border-slate-800 text-[10px]">
+            <td class="py-2 pl-2 pr-0.5 text-slate-400 font-semibold">1</td>
+            <td class="py-2 pr-1 font-semibold text-slate-700 dark:text-slate-200 break-words" colspan="3">${escapeHtml(opts.emptyLabel)}</td>
+            ${renderTaxCell(t.cgst, t.cgstPct)}
+            ${renderTaxCell(t.sgst, t.sgstPct)}
+            ${renderTaxCell(t.igst, t.igstPct)}
+            <td class="py-2 pl-1 pr-2 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(t.lineTotal)}</td>
+          </tr>`;
+        })();
+
+    return `
+      <table class="w-full text-[10px]">
+        <thead class="${opts.headBgCls}">
+          <tr class="text-[9px] font-extrabold uppercase tracking-wider ${opts.headTextCls}">
+            <th class="py-2 pl-2 pr-0.5 text-left w-5">#</th>
+            <th class="py-2 pr-1 text-left">${opts.itemLabel}</th>
+            <th class="py-2 px-1 text-center">Qty</th>
+            <th class="py-2 px-1 text-right">${opts.rateLabel}</th>
+            <th class="py-2 px-1 text-right">CGST</th>
+            <th class="py-2 px-1 text-right">SGST</th>
+            <th class="py-2 px-1 text-right">IGST</th>
+            <th class="py-2 pl-1 pr-2 text-right">Total</th>
+          </tr>
+        </thead>
+        <tbody>${taxRows}</tbody>
+        <tfoot class="bg-slate-50/80 dark:bg-slate-800/50 border-t border-slate-200 dark:border-slate-700 text-[9px] font-bold text-slate-600 dark:text-slate-300">
+          <tr>
+            <td class="py-1.5 pl-2 pr-1" colspan="2">${itemsList.length > 0 ? `${itemsList.length} ${itemsList.length === 1 ? 'item' : 'items'}` : 'Tax Total'}</td>
+            <td class="py-1.5 px-1 text-center">${itemsList.length > 0 ? totalQty : ''}</td>
+            <td class="py-1.5 px-1"></td>
+            <td class="py-1.5 px-1 text-right whitespace-nowrap">${sumCgst > 0.0001 ? formatINR(sumCgst) : '—'}</td>
+            <td class="py-1.5 px-1 text-right whitespace-nowrap">${sumSgst > 0.0001 ? formatINR(sumSgst) : '—'}</td>
+            <td class="py-1.5 px-1 text-right whitespace-nowrap">${sumIgst > 0.0001 ? formatINR(sumIgst) : '—'}</td>
+            <td class="py-1.5 pl-1 pr-2 text-right font-extrabold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(sumTotal)}</td>
+          </tr>
+        </tfoot>
       </table>`;
   }
 
@@ -197,7 +376,7 @@ function buildItemsTableHtml(
 function buildQrCornerHtml(accentCls: string, borderCls: string, bgCls: string): string {
   return `
     <div class="inline-flex flex-col items-center gap-1 p-1.5 rounded-xl ${bgCls} border ${borderCls} shrink-0">
-      <div id="bill-qr" class="bill-qr w-[72px] h-[72px] rounded-lg bg-white p-1 border border-slate-100 flex items-center justify-center overflow-hidden [&>svg]:w-full [&>svg]:h-full [&>canvas]:w-full [&>canvas]:h-full"></div>
+      <div id="bill-qr" class="bill-qr w-[72px] h-[72px] rounded-lg bg-white p-0.5 border border-slate-100 flex items-center justify-center overflow-hidden [&>svg]:w-full [&>svg]:h-full [&>canvas]:w-full [&>canvas]:h-full"></div>
       <span class="text-[8px] font-extrabold uppercase tracking-wider ${accentCls} leading-none">Scan to verify</span>
     </div>`;
 }
@@ -276,6 +455,8 @@ function renderStandardBillSheetHtml(bill: BillSnapshot, isIn: boolean): string 
     rateLabel: theme.rateLabel,
     emptyLabel: theme.emptyLabel,
     subtotal,
+    rawSubtotal,
+    hasTax,
   });
 
   const discountHtml = discAmt > 0
@@ -321,7 +502,7 @@ function renderStandardBillSheetHtml(bill: BillSnapshot, isIn: boolean): string 
           <div class="space-y-1.5 text-xs">
             ${showSubtotal ? `<div class="flex justify-between text-slate-600 dark:text-slate-300 px-1"><span>Subtotal</span><span class="font-semibold">${formatINR(discAmt > 0 ? rawSubtotal : subtotal)}</span></div>` : ''}
             ${discountHtml ? `<div class="px-1">${discountHtml}</div>` : ''}
-            ${taxHtml ? `<div class="px-1">${taxHtml}</div>` : ''}
+            ${taxHtml}
             <div class="bill-total-banner p-3 rounded-xl bg-gradient-to-r ${theme.totalGrad} text-white shadow-sm flex items-center justify-between gap-2">
               <span class="text-[10px] font-extrabold uppercase tracking-wider">${theme.totalLabel}</span>
               <span class="text-lg font-extrabold whitespace-nowrap">${formatINR(grandTotal)}</span>

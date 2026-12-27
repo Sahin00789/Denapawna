@@ -35,6 +35,16 @@ export default function TxEntryModal() {
             </div>
 
             <form data-onsubmit="submitTx(event)" className="flex flex-col flex-1 min-h-0">
+              <div id="tx-party-summary" className="hidden px-5 py-2.5 bg-slate-50/90 dark:bg-slate-800/70 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span id="tx-party-summary-avatar" className="w-7 h-7 rounded-full pm-soft-card pm-accent-text text-[11px] font-extrabold flex items-center justify-center shrink-0">U</span>
+                  <div className="min-w-0">
+                    <p id="tx-party-summary-name" className="text-xs font-extrabold text-slate-800 dark:text-slate-100 truncate">Party</p>
+                    <p id="tx-party-summary-email" className="text-[10px] text-slate-500 dark:text-slate-400 truncate"></p>
+                  </div>
+                </div>
+                <button type="button" data-onclick="goTxStep(1)" className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:border-emerald-400 transition cursor-pointer shrink-0">Change</button>
+              </div>
               <div className="p-5 overflow-y-auto flex-1">
                 {/* STEP 1: PARTY / USER */}
                 <section id="tx-step-1" className="pm-step-panel space-y-4">
@@ -128,41 +138,19 @@ export default function TxEntryModal() {
 
                 {/* STEP 3: PAYMENT & DETAILS */}
                 <section id="tx-step-3" className="pm-step-panel hidden space-y-4">
-                  <div className="pm-card p-4 space-y-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
-                        <svg className="w-4 h-4 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-                      </div>
-                      <div>
-                        <p className="pm-kicker">Entry Details</p>
-                        <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Date &amp; Time</p>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label htmlFor="tx-date" className="pm-label">Date</label>
-                        <input id="tx-date" type="date" required className="pm-field" />
-                      </div>
-                      <div>
-                        <label htmlFor="tx-time" className="pm-label">Time</label>
-                        <input id="tx-time" type="time" required className="pm-field" />
-                      </div>
-                    </div>
-                  </div>
-
                   <div className="pm-soft-card p-4 sm:p-5 rounded-2xl border border-slate-100 dark:border-slate-800">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <label htmlFor="tx-amount" className="pm-label !mb-1">Net Amount <span className="text-[9px] font-extrabold uppercase tracking-wider pm-accent-text">• Auto</span></label>
                         <p className="text-[10px] text-slate-400">Total after discount</p>
                       </div>
-                      <span className="px-2 py-1 rounded-lg bg-white/70 dark:bg-slate-900/40 border border-slate-200/70 dark:border-slate-700 text-[9px] font-extrabold uppercase tracking-wider text-slate-500">Total</span>
+                      <span id="tx-payment-only-badge" className="hidden px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">Payment Only</span>
                     </div>
                     <div className="mt-3 flex items-end gap-2">
                       <span className="text-2xl font-extrabold text-slate-400 leading-none pb-1">₹</span>
                       <input id="tx-amount" type="number" step="0.01" min="0" readOnly disabled placeholder="0.00" className="pm-field !text-3xl !font-extrabold !tracking-tight !py-1 !px-0 !bg-transparent !border-0 !shadow-none !ring-0 tabular-nums !mt-0" />
                     </div>
-                    <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-2">Add item(s) or payment(s) to calculate</p>
+                    <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-2">Enter amount in Payment 1 below (or add items in Step 2)</p>
                   </div>
 
                   <div className="pm-card p-4 space-y-3">
@@ -187,6 +175,28 @@ export default function TxEntryModal() {
                     </div>
                     <div id="tx-dated-payments" className="space-y-2.5"></div>
                     <p id="tx-split-status" className="hidden"></p>
+                  </div>
+
+                  <div className="pm-card p-4 space-y-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
+                        <svg className="w-4 h-4 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                      </div>
+                      <div>
+                        <p className="pm-kicker">Entry Details</p>
+                        <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Date &amp; Time</p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label htmlFor="tx-date" className="pm-label">Date</label>
+                        <input id="tx-date" type="date" required className="pm-field" />
+                      </div>
+                      <div>
+                        <label htmlFor="tx-time" className="pm-label">Time</label>
+                        <input id="tx-time" type="time" required className="pm-field" />
+                      </div>
+                    </div>
                   </div>
 
                   <div className="pm-card p-4 space-y-3">

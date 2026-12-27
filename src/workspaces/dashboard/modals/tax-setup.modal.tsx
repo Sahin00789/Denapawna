@@ -25,23 +25,47 @@ export default function TaxSetupModal() {
               <div id="tax-fields-wrap" className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-500 mb-1">Tax Label</label>
+                    <label htmlFor="tax-label" className="block text-xs font-semibold text-slate-500 mb-1">Tax Label</label>
                     <input id="tax-label" type="text" placeholder="GST" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-500 mb-1">Default Rate (%)</label>
-                    <input id="tax-rate" type="number" step="0.01" min="0" max="100" placeholder="18" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                    <label htmlFor="tax-supply-type" className="block text-xs font-semibold text-slate-500 mb-1">GST Type</label>
+                    <select id="tax-supply-type" data-onchange="onTaxSupplyTypeChange()" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                      <option value="intra">CGST + SGST</option>
+                      <option value="inter">IGST</option>
+                    </select>
+                  </div>
+                </div>
+                <input id="tax-rate" type="hidden" defaultValue="18" />
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Default GST Rates (%)</span>
+                    <span id="tax-total-rate-badge" className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">Total: 18%</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="tax-cgst-rate" className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">CGST %</label>
+                      <input id="tax-cgst-rate" type="number" step="0.01" min="0" max="100" placeholder="9" data-oninput="onTaxSplitRateInput()" className="w-full px-2.5 py-2 text-sm font-bold text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-45" />
+                    </div>
+                    <div>
+                      <label htmlFor="tax-sgst-rate" className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">SGST %</label>
+                      <input id="tax-sgst-rate" type="number" step="0.01" min="0" max="100" placeholder="9" data-oninput="onTaxSplitRateInput()" className="w-full px-2.5 py-2 text-sm font-bold text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-45" />
+                    </div>
+                    <div>
+                      <label htmlFor="tax-igst-rate" className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">IGST %</label>
+                      <input id="tax-igst-rate" type="number" step="0.01" min="0" max="100" placeholder="18" data-oninput="onTaxSplitRateInput()" className="w-full px-2.5 py-2 text-sm font-bold text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-45" />
+                    </div>
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">Tax Mode</label>
+                  <label htmlFor="tax-mode" className="block text-xs font-semibold text-slate-500 mb-1">Tax Mode</label>
                   <select id="tax-mode" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     <option value="exclusive">Exclusive (Add on top of rate)</option>
                     <option value="inclusive">Inclusive (Included in rate)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">GSTIN / Tax Number (Optional)</label>
+                  <label htmlFor="tax-number" className="block text-xs font-semibold text-slate-500 mb-1">GSTIN / Tax Number (Optional)</label>
                   <input id="tax-number" type="text" placeholder="e.g. 19ABCDE1234F1Z5" className="w-full px-3 py-2 text-sm font-mono uppercase rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
               </div>

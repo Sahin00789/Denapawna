@@ -9,6 +9,8 @@ export interface BillItem {
   price: number;
   unit?: string;
   itemId?: string;
+  taxRate?: number;
+  hsnCode?: string;
 }
 
 export interface BillPayment {
@@ -58,7 +60,17 @@ export interface BillSnapshot {
   totalOut?: number;
   netBalance?: number;
   business: { name: string; address: string; phone: string };
-  tax: { enabled: boolean; label: string; rate: number; mode: string; number: string };
+  tax: {
+    enabled: boolean;
+    label: string;
+    rate: number;
+    mode: string;
+    number: string;
+    supplyType?: 'intra' | 'inter';
+    cgstRate?: number;
+    sgstRate?: number;
+    igstRate?: number;
+  };
   createdAt: string;
 }
 
@@ -180,15 +192,40 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
   const billId = getBillId(tx);
   const business = state?.business || {};
   const tax = state?.tax || {};
+  const productsList = Array.isArray(state?.products) ? state.products : [];
+  const findProdTax = (it: any) => {
+    const prod = (it?.itemId ? productsList.find((p: any) => p?.id === it.itemId) : undefined)
+      || productsList.find((p: any) => String(p?.name || '').trim().toLowerCase() === String(it?.itemName || '').trim().toLowerCase());
+    const itemRate = Number(it?.taxRate);
+    const prodRate = Number(prod?.taxRate);
+    const taxRate = Number.isFinite(itemRate) && itemRate > 0 ? itemRate : (Number.isFinite(prodRate) && prodRate > 0 ? prodRate : 0);
+    const hsnCode = String(it?.hsnCode || prod?.hsnCode || '').trim();
+    return { taxRate, hsnCode };
+  };
   const itemsList: BillItem[] = Array.isArray(tx?.items) && tx.items.length > 0
-    ? tx.items.map((it: any) => ({
-        itemName: String(it.itemName ?? ''),
-        qty: Number(it.qty || 0),
-        price: Number(it.price || 0),
-        unit: it.unit ? String(it.unit) : '',
-      }))
+    ? tx.items.map((it: any) => {
+        const { taxRate, hsnCode } = findProdTax(it);
+        return {
+          itemName: String(it.itemName ?? ''),
+          qty: Number(it.qty || 0),
+          price: Number(it.price || 0),
+          unit: it.unit ? String(it.unit) : '',
+          ...(it.itemId ? { itemId: String(it.itemId) } : {}),
+          ...(taxRate > 0 ? { taxRate } : {}),
+          ...(hsnCode ? { hsnCode } : {}),
+        };
+      })
     : (tx?.itemName
-        ? [{ itemName: String(tx.itemName), qty: Number(tx.itemQty) || 1, price: Number(tx.amount || 0) / (Number(tx.itemQty) || 1) }]
+        ? (() => {
+            const { taxRate, hsnCode } = findProdTax(tx);
+            return [{
+              itemName: String(tx.itemName),
+              qty: Number(tx.itemQty) || 1,
+              price: Number(tx.amount || 0) / (Number(tx.itemQty) || 1),
+              ...(taxRate > 0 ? { taxRate } : {}),
+              ...(hsnCode ? { hsnCode } : {}),
+            }];
+          })()
         : []);
   const payments: BillPayment[] = Array.isArray(tx?.payments) && tx.payments.length > 0
     ? tx.payments.filter((p: any) => Number(p.amount) > 0).map((p: any) => ({
@@ -226,6 +263,10 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
       rate: Number(tax.rate || 0),
       mode: String(tax.mode || 'exclusive'),
       number: String(tax.number || ''),
+      supplyType: tax.supplyType === 'inter' ? 'inter' : 'intra',
+      ...(tax.cgstRate !== undefined ? { cgstRate: Number(tax.cgstRate || 0) } : {}),
+      ...(tax.sgstRate !== undefined ? { sgstRate: Number(tax.sgstRate || 0) } : {}),
+      ...(tax.igstRate !== undefined ? { igstRate: Number(tax.igstRate || 0) } : {}),
     },
     createdAt: String(tx?.createdAt || new Date().toISOString()),
   };
@@ -358,6 +399,10 @@ export function createMultiBillSnapshot(
       rate: Number(tax.rate || 0),
       mode: String(tax.mode || 'exclusive'),
       number: String(tax.number || ''),
+      supplyType: tax.supplyType === 'inter' ? 'inter' : 'intra',
+      ...(tax.cgstRate !== undefined ? { cgstRate: Number(tax.cgstRate || 0) } : {}),
+      ...(tax.sgstRate !== undefined ? { sgstRate: Number(tax.sgstRate || 0) } : {}),
+      ...(tax.igstRate !== undefined ? { igstRate: Number(tax.igstRate || 0) } : {}),
     },
     createdAt,
   };

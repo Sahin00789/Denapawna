@@ -70,6 +70,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     expiryDate?: string;
     barcode?: string;
     sku?: string;
+    hsnCode?: string;
+    taxRate?: number;
   }> = [];
   const PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
   const DUE_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
@@ -549,6 +551,48 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderAll();
     showToast('Business saved! Sell, Stock, Analytics & Customers unlocked.');
   }
+  function syncTaxSplitControls(supplyType: 'intra' | 'inter', totalFallback: number) {
+    const cgstEl = document.getElementById('tax-cgst-rate') as HTMLInputElement | null;
+    const sgstEl = document.getElementById('tax-sgst-rate') as HTMLInputElement | null;
+    const igstEl = document.getElementById('tax-igst-rate') as HTMLInputElement | null;
+    const rateEl = document.getElementById('tax-rate') as HTMLInputElement | null;
+    const badgeEl = document.getElementById('tax-total-rate-badge');
+    const isInter = supplyType === 'inter';
+    if (cgstEl) cgstEl.disabled = isInter;
+    if (sgstEl) sgstEl.disabled = isInter;
+    if (igstEl) igstEl.disabled = !isInter;
+    const clampRate = (v: unknown) => {
+      const n = parseFloat(String(v ?? ''));
+      return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n * 100) / 100)) : 0;
+    };
+    const total = isInter
+      ? clampRate(igstEl?.value ?? totalFallback)
+      : Math.min(100, Math.round((clampRate(cgstEl?.value) + clampRate(sgstEl?.value)) * 100) / 100);
+    if (rateEl) rateEl.value = String(total);
+    if (badgeEl) badgeEl.textContent = `Total: ${total}%`;
+  }
+  function onTaxSupplyTypeChange() {
+    const supplyType = (document.getElementById('tax-supply-type') as HTMLSelectElement | null)?.value === 'inter' ? 'inter' : 'intra';
+    const cgstEl = document.getElementById('tax-cgst-rate') as HTMLInputElement | null;
+    const sgstEl = document.getElementById('tax-sgst-rate') as HTMLInputElement | null;
+    const igstEl = document.getElementById('tax-igst-rate') as HTMLInputElement | null;
+    const currentTotal = Math.max(0, parseFloat((document.getElementById('tax-rate') as HTMLInputElement | null)?.value || '18') || 0);
+    if (supplyType === 'inter') {
+      if (igstEl && (!igstEl.value || parseFloat(igstEl.value) === 0) && currentTotal > 0) igstEl.value = String(currentTotal);
+      if (cgstEl) cgstEl.value = '0';
+      if (sgstEl) sgstEl.value = '0';
+    } else {
+      const half = Math.round((currentTotal / 2) * 100) / 100;
+      if (cgstEl && (!cgstEl.value || parseFloat(cgstEl.value) === 0) && half > 0) cgstEl.value = String(half);
+      if (sgstEl && (!sgstEl.value || parseFloat(sgstEl.value) === 0) && half > 0) sgstEl.value = String(half);
+      if (igstEl) igstEl.value = '0';
+    }
+    syncTaxSplitControls(supplyType, currentTotal);
+  }
+  function onTaxSplitRateInput() {
+    const supplyType = (document.getElementById('tax-supply-type') as HTMLSelectElement | null)?.value === 'inter' ? 'inter' : 'intra';
+    syncTaxSplitControls(supplyType, 0);
+  }
   function openTaxSetupModal() {
     if (!state.hasBusiness) {
       showToast('Set up a business to configure Tax & GST');
@@ -556,12 +600,24 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return;
     }
     closeDrawer();
-    const t = state.tax;
+    const t = state.tax || {};
+    const supplyType: 'intra' | 'inter' = t.supplyType === 'inter' ? 'inter' : 'intra';
+    const rate = Number(t.rate ?? 18);
+    const half = Math.round((rate / 2) * 100) / 100;
+    const cgstRate = supplyType === 'inter' ? 0 : (t.cgstRate !== undefined ? Number(t.cgstRate) : half);
+    const sgstRate = supplyType === 'inter' ? 0 : (t.sgstRate !== undefined ? Number(t.sgstRate) : half);
+    const igstRate = supplyType === 'inter' ? (t.igstRate !== undefined ? Number(t.igstRate) : rate) : 0;
     (document.getElementById('tax-enabled') as HTMLInputElement).checked = !!t.enabled;
     (document.getElementById('tax-label') as HTMLInputElement).value = t.label || 'GST';
-    (document.getElementById('tax-rate') as HTMLInputElement).value = String(t.rate ?? 18);
+    (document.getElementById('tax-rate') as HTMLInputElement).value = String(rate);
+    (document.getElementById('tax-cgst-rate') as HTMLInputElement).value = String(cgstRate);
+    (document.getElementById('tax-sgst-rate') as HTMLInputElement).value = String(sgstRate);
+    (document.getElementById('tax-igst-rate') as HTMLInputElement).value = String(igstRate);
     (document.getElementById('tax-mode') as HTMLSelectElement).value = t.mode || 'exclusive';
+    const supplyEl = document.getElementById('tax-supply-type') as HTMLSelectElement | null;
+    if (supplyEl) supplyEl.value = supplyType;
     (document.getElementById('tax-number') as HTMLInputElement).value = t.number || '';
+    syncTaxSplitControls(supplyType, rate);
     toggleTaxFields();
     openModal('tax-setup-modal');
   }
@@ -578,13 +634,26 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       showToast('Set up a business to configure Tax & GST');
       return;
     }
-    const rawRate = parseFloat((document.getElementById('tax-rate') as HTMLInputElement).value);
-    const rate = Number.isFinite(rawRate) ? Math.max(0, Math.min(100, rawRate)) : 0;
+    const supplyType: 'intra' | 'inter' = (document.getElementById('tax-supply-type') as HTMLSelectElement | null)?.value === 'inter' ? 'inter' : 'intra';
+    const clamp = (id: string) => {
+      const n = parseFloat((document.getElementById(id) as HTMLInputElement | null)?.value || '0');
+      return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n * 100) / 100)) : 0;
+    };
+    const cgstRate = supplyType === 'inter' ? 0 : clamp('tax-cgst-rate');
+    const sgstRate = supplyType === 'inter' ? 0 : clamp('tax-sgst-rate');
+    const igstRate = supplyType === 'inter' ? clamp('tax-igst-rate') : 0;
+    const rate = supplyType === 'inter'
+      ? igstRate
+      : Math.min(100, Math.round((cgstRate + sgstRate) * 100) / 100);
     state.tax = {
       enabled: (document.getElementById('tax-enabled') as HTMLInputElement).checked,
       label: (document.getElementById('tax-label') as HTMLInputElement).value.trim() || 'GST',
       rate,
+      cgstRate,
+      sgstRate,
+      igstRate,
       mode: (document.getElementById('tax-mode') as HTMLSelectElement).value || 'exclusive',
+      supplyType,
       number: (document.getElementById('tax-number') as HTMLInputElement).value.trim().toUpperCase(),
     };
     saveState();
@@ -1072,9 +1141,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       discPreviewEl.className = `text-[11px] font-bold whitespace-nowrap shrink-0 ${disc.overLimit ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`;
     }
 
+    const payOnlyBadge = document.getElementById('tx-payment-only-badge');
+    if (payOnlyBadge) payOnlyBadge.classList.toggle('hidden', txItems.length > 0);
+
     if (hintEl) {
       if (source === 'none') {
-        hintEl.textContent = 'Add item(s) or payment(s) to calculate';
+        hintEl.textContent = 'Enter amount in Payment 1 below (or add items in Step 2)';
         hintEl.className = 'block text-[10px] font-semibold text-slate-400 mt-1';
       } else {
         const srcText = source === 'items' ? 'items' : (source === 'dated' ? `${txDatedPayments.length} payment ${txDatedPayments.length === 1 ? 'date' : 'dates'}` : 'payment splits');
@@ -1122,14 +1194,20 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!container) return;
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
     if (!txItems.length) {
-      container.innerHTML = `<button type="button" onclick="openItemPickerModal()" class="pm-empty-add w-full p-6 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30 hover:border-emerald-300 dark:hover:border-emerald-800 transition cursor-pointer group">
-        <span class="mx-auto w-12 h-12 rounded-2xl pm-soft-card flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
-          <svg class="w-6 h-6 pm-accent-text" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
-        </span>
-        <span class="block text-sm font-extrabold text-slate-700 dark:text-slate-200">Add stock items</span>
-        <span class="block text-[11px] text-slate-400 mt-1">Optional — you can also continue with a payment-only entry</span>
-        <span class="inline-flex items-center gap-1 mt-3 px-3 py-1.5 rounded-full text-[10px] font-bold pm-soft-card pm-accent-text">Tap to browse items</span>
-      </button>`;
+      container.innerHTML = `<div class="space-y-2.5">
+        <button type="button" onclick="openItemPickerModal()" class="pm-empty-add w-full p-6 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30 hover:border-emerald-300 dark:hover:border-emerald-800 transition cursor-pointer group">
+          <span class="mx-auto w-12 h-12 rounded-2xl pm-soft-card flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+            <svg class="w-6 h-6 pm-accent-text" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+          </span>
+          <span class="block text-sm font-extrabold text-slate-700 dark:text-slate-200">Add stock items</span>
+          <span class="block text-[11px] text-slate-400 mt-1">Optional — or skip straight to payment below</span>
+          <span class="inline-flex items-center gap-1 mt-3 px-3 py-1.5 rounded-full text-[10px] font-bold pm-soft-card pm-accent-text">Tap to browse items</span>
+        </button>
+        <button type="button" onclick="nextTxStep()" class="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <span>Skip to Payment (Payment-only entry)</span>
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7" /></svg>
+        </button>
+      </div>`;
       return;
     }
     container.innerHTML = txItems.map((it, idx) => {
@@ -1565,11 +1643,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             </span>
             <div class="min-w-0">
               <p class="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Payment ${idx + 1}</p>
-              <p class="text-[9px] font-semibold text-slate-400 leading-tight mt-0.5">${escapeHtml(formatBillDateTime(p.date, p.time))}</p>
+              <p id="tx-pay-sub-${idx}" class="text-[9px] font-semibold text-slate-400 leading-tight mt-0.5">${escapeHtml(formatBillDateTime(p.date, p.time))}</p>
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60">${escapeHtml(p.mode)}</span>
+            <span id="tx-pay-badge-${idx}" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60">${escapeHtml(p.mode)}</span>
             ${showRemove ? `<button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
           </div>
         </div>
@@ -1625,6 +1703,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     else if (field === 'date') row.date = val;
     else if (field === 'time') row.time = cleanTime(val) || nowTimeHHMM();
     else row.mode = PAYMENT_MODE_OPTIONS.includes(val) ? val : 'Cash';
+    if (field === 'mode') {
+      const badgeEl = document.getElementById(`tx-pay-badge-${idx}`);
+      if (badgeEl) badgeEl.textContent = row.mode;
+    } else if (field === 'date' || field === 'time') {
+      const subEl = document.getElementById(`tx-pay-sub-${idx}`);
+      if (subEl) subEl.textContent = formatBillDateTime(row.date, row.time);
+    }
     syncTxAmount();
   }
   function removeTxPaymentDateRow(idx: number) {
@@ -1718,7 +1803,28 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         ? `<svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg><span>Saving...</span>`
         : `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg><span>Save Entry</span>`;
     }
-    if (txStep === 3) syncTxAmount();
+    const summaryEl = document.getElementById('tx-party-summary');
+    if (summaryEl) {
+      const partyName = (document.getElementById('tx-party') as HTMLInputElement | null)?.value?.trim() || resolvedTxParty?.name || '';
+      const partyEmail = (document.getElementById('tx-party-email') as HTMLInputElement | null)?.value?.trim() || resolvedTxParty?.email || '';
+      const showSummary = txStep > 1 && Boolean(partyName || partyEmail);
+      summaryEl.classList.toggle('hidden', !showSummary);
+      if (showSummary) {
+        const displayName = partyName || partyEmail;
+        const avatarEl = document.getElementById('tx-party-summary-avatar');
+        const nameEl = document.getElementById('tx-party-summary-name');
+        const emailEl = document.getElementById('tx-party-summary-email');
+        if (avatarEl) avatarEl.textContent = displayName.charAt(0).toUpperCase();
+        if (nameEl) nameEl.textContent = displayName;
+        if (emailEl) emailEl.textContent = partyEmail && partyEmail !== displayName ? partyEmail : '';
+      }
+    }
+    if (txStep === 3) {
+      syncTxAmount();
+      if (txItems.length === 0 && getTxDatedPaymentsTotal() <= 0) {
+        setTimeout(() => (document.getElementById('tx-pay-amount-0') as HTMLInputElement | null)?.focus(), 40);
+      }
+    }
   }
   function renderTxPartyQuick() {
     const wrap = document.getElementById('tx-party-quick-wrap');
@@ -2263,7 +2369,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     openModal('bill-modal');
     billQrCleanup?.();
-    billQrCleanup = mountBillQr(document.getElementById('bill-qr'), fullUrl, 68);
+    billQrCleanup = mountBillQr(document.getElementById('bill-qr'), fullUrl, 72);
   }
   function openBillForTx(id: string) {
     const t = state.transactions.find(x => x.id === id); if (!t) return;
@@ -2702,6 +2808,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         purchaseRate: p.purchaseRate,
         sellingRate: p.sellingRate,
         mrp: p.mrp,
+        hsnCode: p.hsnCode || '',
+        taxRate: Number(p.taxRate || 0),
         price: activeRate,
         qty: 1,
       });
@@ -5165,6 +5273,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (party.email && isValidEmail(party.email)) {
       const isReg = getRegisteredUserMap().has(normalizePartyText(party.email));
       selectUserSuggestion('tx', party.name, party.email, isReg);
+      void goTxStep(2);
     } else {
       showToast(`Add a Gmail for ${party.name} to link this entry`);
     }
@@ -5248,7 +5357,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, onTaxSupplyTypeChange, onTaxSplitRateInput, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
