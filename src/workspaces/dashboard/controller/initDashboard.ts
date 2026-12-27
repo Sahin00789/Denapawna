@@ -43,6 +43,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   let activeMonitoredKhataId: string | null = null;
   let monitoredTab: 'all' | 'in' | 'out' = 'all';
   let activePartyKey: Record<'customers' | 'suppliers', string | null> = { customers: null, suppliers: null };
+  let customerDueFilter: 'all' | 'highest' | 'oldest' = 'all';
   let activeStockCategory = 'All';
   let itemPickerCategory = 'All';
   let currentDetailTxId = null;
@@ -981,6 +982,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     container.innerHTML = list.map(({ tx: t, runningBalance }) => {
       const part = formatTxParticulars(t);
+      const modeShort = formatTxModeShort(t);
       const isIn = t.type === 'in';
       const isPlus = getTxLedgerSign(t) > 0;
       const showAllMeta = ledgerTab === 'all';
@@ -992,7 +994,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isPlus ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-xs sm:text-sm font-bold break-words leading-tight">${escapeHtml(t.party)}</p>
             </div>
-            <p class="text-[10px] sm:text-[11px] text-slate-500 break-words leading-snug mt-0.5">${escapeHtml(formatEntryDateTime(t.date, t.time))} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+            <p class="text-[10px] sm:text-[11px] text-slate-500 break-words leading-snug mt-0.5">${escapeHtml(formatEntryDateTime(t.date, t.time))}${modeShort ? ` • ${escapeHtml(modeShort)}` : ''}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div class="text-right">
@@ -1007,7 +1009,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }).join('');
   }
 
-  const TX_AMOUNT_AUTO_CLS = 'pm-field !text-2xl !font-extrabold !tracking-tight !py-1.5 tabular-nums';
+  const TX_AMOUNT_AUTO_CLS = 'w-full bg-transparent border-0 outline-none !text-3xl !font-extrabold !tracking-tight !py-1 !px-0 tabular-nums text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600 cursor-default';
   function getTxItemsTotal() {
     return txItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
   }
@@ -1120,12 +1122,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!container) return;
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
     if (!txItems.length) {
-      container.innerHTML = `<button type="button" onclick="openItemPickerModal()" class="pm-empty-add w-full p-5 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 transition cursor-pointer">
-        <span class="mx-auto w-10 h-10 rounded-2xl pm-soft-card flex items-center justify-center mb-2">
-          <svg class="w-5 h-5 pm-accent-text" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+      container.innerHTML = `<button type="button" onclick="openItemPickerModal()" class="pm-empty-add w-full p-6 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30 hover:border-emerald-300 dark:hover:border-emerald-800 transition cursor-pointer group">
+        <span class="mx-auto w-12 h-12 rounded-2xl pm-soft-card flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+          <svg class="w-6 h-6 pm-accent-text" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
         </span>
-        <span class="block text-xs font-extrabold text-slate-600 dark:text-slate-300">Add stock items</span>
-        <span class="block text-[10px] text-slate-400 mt-0.5">Optional — you can also save a payment-only entry</span>
+        <span class="block text-sm font-extrabold text-slate-700 dark:text-slate-200">Add stock items</span>
+        <span class="block text-[11px] text-slate-400 mt-1">Optional — you can also continue with a payment-only entry</span>
+        <span class="inline-flex items-center gap-1 mt-3 px-3 py-1.5 rounded-full text-[10px] font-bold pm-soft-card pm-accent-text">Tap to browse items</span>
       </button>`;
       return;
     }
@@ -1529,6 +1532,20 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (Array.isArray(t?.modes) && t.modes.length > 0) return t.modes.join(', ');
     return t?.mode || 'Cash';
   }
+  /** Mode names only — avoids repeating dates/amounts already shown in entry rows. */
+  function formatTxModeShort(t: any): string {
+    const modes: string[] = [];
+    const add = (m: any) => {
+      const s = String(m || '').trim();
+      if (s && !modes.includes(s)) modes.push(s);
+    };
+    if (Array.isArray(t?.payments)) {
+      t.payments.forEach((p: any) => { if (Number(p?.amount) > 0) add(p?.mode); });
+    }
+    if (!modes.length && Array.isArray(t?.modes)) t.modes.forEach(add);
+    if (!modes.length) add(t?.mode);
+    return modes.join(', ');
+  }
   function renderTxDatedPayments() {
     const container = document.getElementById('tx-dated-payments');
     if (!container) return;
@@ -1665,7 +1682,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
   function renderTxStep() {
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
-    const stepLabels = ['Select user', 'Stock items', 'Payment & details'];
+    const stepLabels = ['Choose counterparty', 'Add stock items', 'Confirm payment'];
     const eyebrowEl = document.getElementById('tx-modal-eyebrow');
     if (eyebrowEl) eyebrowEl.textContent = isIn ? 'Purchase Entry' : 'Sale Entry';
     const titleEl = document.getElementById('tx-modal-title');
@@ -1684,15 +1701,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (fillEl) fillEl.style.width = `${(txStep / 3) * 100}%`;
     const backBtn = document.getElementById('tx-back-btn');
     const nextBtn = document.getElementById('tx-next-btn');
-    const submitBtn = document.getElementById('tx-submit-btn');
+    const submitBtn = document.getElementById('tx-submit-btn') as HTMLButtonElement | null;
     if (backBtn) backBtn.classList.toggle('hidden', txStep === 1);
     if (nextBtn) {
       nextBtn.classList.toggle('hidden', txStep === 3);
-      const label = txStep === 1 ? 'Next: Items' : 'Next: Payment';
+      const label = txStep === 1 ? 'Continue to Items' : 'Continue to Payment';
       nextBtn.innerHTML = `<span>${label}</span><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7" /></svg>`;
     }
     if (submitBtn) {
       submitBtn.classList.toggle('hidden', txStep !== 3);
+      if (!txSubmitting) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('opacity-70', 'cursor-not-allowed');
+      }
+      submitBtn.innerHTML = txSubmitting
+        ? `<svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg><span>Saving...</span>`
+        : `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg><span>Save Entry</span>`;
     }
     if (txStep === 3) syncTxAmount();
   }
@@ -1771,6 +1795,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const modalType: 'in' | 'out' = forceType || (ledgerTab === 'out' ? 'out' : 'in');
     txStep = 1;
     resolvedTxParty = null;
+    txSubmitting = false;
+    const txSubmitBtn = document.getElementById('tx-submit-btn') as HTMLButtonElement | null;
+    if (txSubmitBtn) { txSubmitBtn.disabled = false; txSubmitBtn.classList.remove('opacity-70', 'cursor-not-allowed'); }
     setTxModalType(modalType);
     (document.getElementById('tx-amount') as HTMLInputElement).value = '';
     const txDateEl = document.getElementById('tx-date') as HTMLInputElement;
@@ -1843,14 +1870,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     hideUserSuggestions('tx');
     const submitBtn = document.getElementById('tx-submit-btn') as HTMLButtonElement | null;
     txSubmitting = true;
-    if (submitBtn) submitBtn.disabled = true;
-    let resolved: { ok: boolean; name?: string; email?: string; isRegistered?: boolean; error?: string };
-    const parsedParty = parseGmailLocalPart((document.getElementById('tx-party-email') as HTMLInputElement | null)?.value || '');
-    if (resolvedTxParty && parsedParty.ok && resolvedTxParty.email === parsedParty.email) {
-      resolved = { ok: true, ...resolvedTxParty };
-      txSubmitting = false;
-    } else {
-      try {
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.classList.add('opacity-70', 'cursor-not-allowed'); }
+    try {
+      let resolved: { ok: boolean; name?: string; email?: string; isRegistered?: boolean; error?: string };
+      const parsedParty = parseGmailLocalPart((document.getElementById('tx-party-email') as HTMLInputElement | null)?.value || '');
+      if (resolvedTxParty && parsedParty.ok && resolvedTxParty.email === parsedParty.email) {
+        resolved = { ok: true, ...resolvedTxParty };
+      } else {
         resolved = await resolveUserEmailField({
           emailInputId: 'tx-party-email',
           nameInputId: 'tx-party',
@@ -1858,21 +1884,19 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           statusId: 'tx-party-status',
           excludeSelf: true,
         });
-      } finally {
+        if (resolved.ok && resolved.name && resolved.email) {
+          resolvedTxParty = { name: resolved.name, email: resolved.email, isRegistered: Boolean(resolved.isRegistered) };
+        }
+      }
+      if (!resolved.ok || !resolved.name || !resolved.email) {
+        if (resolved.error) showToast(resolved.error, 'error');
         txSubmitting = false;
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.classList.remove('opacity-70', 'cursor-not-allowed'); }
+        txStep = 1;
+        renderTxStep();
+        (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus();
+        return;
       }
-      if (resolved.ok && resolved.name && resolved.email) {
-        resolvedTxParty = { name: resolved.name, email: resolved.email, isRegistered: Boolean(resolved.isRegistered) };
-      }
-    }
-    if (!resolved.ok || !resolved.name || !resolved.email) {
-      if (resolved.error) showToast(resolved.error, 'error');
-      txStep = 1;
-      renderTxStep();
-      (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus();
-      return;
-    }
     const party = resolved.name;
     const partyEmail = resolved.email;
     const partyRegistered = Boolean(resolved.isRegistered);
@@ -2035,6 +2059,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (batchesCreated > 0) parts.push(`${batchesCreated} ${batchesCreated === 1 ? 'batch' : 'batches'} added`);
     if (shortfallItems > 0) parts.push(`${shortfallItems} low-stock shortfall`);
     showToast(parts.join(' • '));
+    } finally {
+      txSubmitting = false;
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.classList.remove('opacity-70', 'cursor-not-allowed'); }
+    }
   }
   function openTxDetailModal(id) {
     const t = state.transactions.find(x => x.id === id); if (!t) return;
@@ -4090,6 +4118,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     container.innerHTML = list.map(({ tx: t, runningBalance }) => {
       const part = formatTxParticulars(t);
+      const modeShort = formatTxModeShort(t);
       const isIn = t.type === 'in';
       const isPlus = getTxLedgerSign(t) > 0;
       const showAllMeta = monitoredTab === 'all';
@@ -4101,7 +4130,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isPlus ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-sm font-bold break-words">${escapeHtml(t.party)}</p>
             </div>
-            <p class="text-[11px] text-slate-500 break-words">${escapeHtml(formatEntryDateTime(t.date, t.time))} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+            <p class="text-[11px] text-slate-500 break-words">${escapeHtml(formatEntryDateTime(t.date, t.time))}${modeShort ? ` • ${escapeHtml(modeShort)}` : ''}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
           <div class="text-right shrink-0">
             <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
@@ -4519,6 +4548,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           const isIn = t.type === 'in';
           const isPlus = getTxLedgerSign(t) > 0;
           const part = formatTxParticulars(t);
+          const modeShort = formatTxModeShort(t);
           const dueBase = t?.creditAmount !== undefined ? Math.max(0, Number(t.creditAmount) || 0) : Number(t.amount || 0);
           const isDueEntry = !t.isDueSettlement && t.type === dueType && dueBase > 0;
           const settled = Number(t.settledAmount || 0);
@@ -4539,11 +4569,11 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <div onclick="openTxDetailModal(${jsArg(t.id)})" class="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-700 shadow-sm cursor-pointer transition flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
-                  ${!t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${isPlus ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300' : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'}">${isIn ? 'PURCHASE' : 'SELL'}</span>` : ''}
+                  ${!t.isDueSettlement ? `<span class="w-2 h-2 rounded-full shrink-0 ${isPlus ? 'bg-emerald-500' : 'bg-rose-500'}" aria-hidden="true"></span>` : ''}
                   ${dueBadge}
                   <p class="text-sm font-bold break-words">${escapeHtml(rowTitle)}</p>
                 </div>
-                <p class="text-[11px] text-slate-500 break-words">${escapeHtml(formatEntryDateTime(t.date, t.time))} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
+                <p class="text-[11px] text-slate-500 break-words">${escapeHtml(formatEntryDateTime(t.date, t.time))}${modeShort ? ` • ${escapeHtml(modeShort)}` : ''}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <div class="text-right">
@@ -4559,16 +4589,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       : `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No entries for this user yet.</div>`;
     const dues = getPendingDues(kind, party.key);
     const pendingTotal = dues.reduce((s, e) => s + e.remaining, 0);
-    const dueBannerHtml = `
-      <div class="p-3.5 rounded-2xl ${pendingTotal > 0.004 ? 'bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'} flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-[10px] font-bold uppercase tracking-wider ${pendingTotal > 0.004 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-400'}">Pending Dues • Oldest First</p>
-          <p class="text-sm font-extrabold mt-0.5">${formatINR(pendingTotal)} <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">${dues.length ? `across ${dues.length} ${dues.length === 1 ? 'entry' : 'entries'} • Oldest: ${escapeHtml(dues[0].date)}` : '• All cleared'}</span></p>
-        </div>
-        ${pendingTotal > 0.004
-          ? `<button type="button" onclick="openDueModal('${kind}', ${jsArg(party.key)})" class="px-3.5 py-2 rounded-xl ${kind === 'customers' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0">${kind === 'customers' ? 'Collect Due' : 'Pay Due'}</button>`
-          : `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">Cleared</span>`}
-      </div>`;
+    const dueBannerHtml = pendingTotal > 0.004
+      ? `<div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2.5">
+          <p class="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Oldest due: <b>${escapeHtml(dues[0]?.date || '—')}</b></p>
+          <button type="button" onclick="openDueModal('${kind}', ${jsArg(party.key)})" class="px-3.5 py-2 rounded-xl ${kind === 'customers' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer shrink-0">${kind === 'customers' ? 'Collect Due' : 'Pay Due'}</button>
+        </div>`
+      : '';
 
     const savedBills = (Array.isArray(state.bills) ? state.bills : [])
       .filter((b: any) => b?.partyKey === party.key && b?.bill);
@@ -4604,34 +4630,32 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         </div>`
       : '';
 
+    const isSupplierLedger = kind === 'suppliers';
+    const entriesSub = party.inCount > 0 && party.outCount > 0
+      ? `${party.inCount} buy · ${party.outCount} sell`
+      : (isSupplierLedger ? 'purchases' : 'sales');
+    const kindTotal = isSupplierLedger ? party.totalIn : party.totalOut;
+
     return `
       <div class="space-y-3">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Entries</p>
-            <p class="text-sm font-extrabold mt-0.5">${party.entries} <span class="text-[10px] font-semibold text-slate-400">(${party.inCount} purchase / ${party.outCount} sell)</span></p>
+        <div class="grid grid-cols-3 gap-2">
+          <div class="min-w-0 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+            <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Entries</p>
+            <p class="text-lg font-extrabold tabular-nums leading-tight mt-1">${withBal.length}</p>
+            <p class="text-[9px] font-semibold text-slate-400 truncate mt-0.5">${escapeHtml(entriesSub)}</p>
           </div>
-          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">Purchase</p>
-            <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalIn)}</p>
+          <div class="min-w-0 p-3 rounded-2xl border ${isSupplierLedger ? 'bg-rose-50/70 dark:bg-rose-950/20 border-rose-100 dark:border-rose-900/50' : 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-100 dark:border-emerald-900/50'}">
+            <p class="text-[9px] font-extrabold uppercase tracking-wider ${isSupplierLedger ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">${isSupplierLedger ? 'Purchased' : 'Sold'}</p>
+            <p class="text-[15px] sm:text-lg font-extrabold tabular-nums leading-tight mt-1 truncate">${formatINR(kindTotal)}</p>
           </div>
-          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Sell</p>
-            <p class="text-sm font-extrabold mt-0.5">${formatINR(party.totalOut)}</p>
-          </div>
-          <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Net</p>
-            <p class="text-sm font-extrabold mt-0.5 ${party.net < 0 ? 'text-rose-600 dark:text-rose-400' : party.net > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}">${party.net > 0 ? '+' : ''}${formatINR(party.net)}</p>
+          <div class="min-w-0 p-3 rounded-2xl border ${pendingTotal > 0.004 ? 'bg-amber-50/80 dark:bg-amber-950/20 border-amber-100 dark:border-amber-900/50' : 'bg-slate-50 dark:bg-slate-800/60 border-slate-100 dark:border-slate-800'}">
+            <p class="text-[9px] font-extrabold uppercase tracking-wider ${pendingTotal > 0.004 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-400'}">Pending</p>
+            <p class="text-[15px] sm:text-lg font-extrabold tabular-nums leading-tight mt-1 truncate ${pendingTotal > 0.004 ? 'text-amber-700 dark:text-amber-300' : ''}">${formatINR(pendingTotal)}</p>
+            <p class="text-[9px] font-semibold truncate mt-0.5 ${pendingTotal > 0.004 ? 'text-amber-700/80 dark:text-amber-400/80' : 'text-emerald-600 dark:text-emerald-400'}">${pendingTotal > 0.004 ? `${dues.length} due${dues.length === 1 ? '' : 's'}` : 'All cleared'}</p>
           </div>
         </div>
 
         ${dueBannerHtml}
-
-        <div class="flex items-center justify-between px-1">
-          <p class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Ledger Entries</p>
-          <span class="text-[10px] font-bold text-slate-400">${withBal.length} ${withBal.length === 1 ? 'entry' : 'entries'}</span>
-        </div>
-
         <div class="space-y-2">${rowsHtml}</div>
         ${savedBillsHtml}
       </div>`;

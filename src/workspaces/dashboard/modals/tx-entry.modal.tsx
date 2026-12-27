@@ -38,42 +38,45 @@ export default function TxEntryModal() {
               <div className="p-5 overflow-y-auto flex-1">
                 {/* STEP 1: PARTY / USER */}
                 <section id="tx-step-1" className="pm-step-panel space-y-4">
-                  <div className="pm-card p-4 space-y-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
-                        <svg className="w-4.5 h-4.5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+                  <div className="pm-card p-4 sm:p-5 space-y-4">
+                    <div className="flex items-start gap-3">
+                      <div className="w-11 h-11 rounded-2xl pm-soft-card flex items-center justify-center shrink-0">
+                        <svg className="w-5 h-5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
                       </div>
                       <div className="min-w-0">
                         <p className="pm-kicker">Step 01 • Counterparty</p>
-                        <label id="tx-party-label" htmlFor="tx-party-email" className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Supplier / Purchased From</label>
+                        <label id="tx-party-label" htmlFor="tx-party-email" className="text-base font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Supplier / Purchased From</label>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Who is this entry for? We&apos;ll link it to their account.</p>
                       </div>
                     </div>
                     <input id="tx-type" type="hidden" value="in" />
                     <input id="tx-party" type="hidden" defaultValue="" />
                     <input id="tx-party-registered" type="hidden" defaultValue="false" />
                     <div>
-                      <label htmlFor="tx-party-email" className="pm-label">Gmail username or scan profile QR</label>
-                      <div className="pm-input-group">
+                      <label htmlFor="tx-party-email" className="pm-label">Gmail username</label>
+                      <div className="pm-input-group !rounded-2xl">
+                        <span className="pl-3 text-slate-400 shrink-0">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                        </span>
                         <input
                           id="tx-party-email"
                           type="text"
                           autoComplete="off"
                           inputMode="email"
-                          required
                           defaultValue=""
                           data-oninput="onTxPartyEmailInput()"
                           data-onblur="onTxPartyEmailBlur()"
                           placeholder="username"
-                          className="flex-1 min-w-0 px-3.5 py-2.5 text-sm bg-transparent focus:outline-none"
+                          className="flex-1 min-w-0 px-2 py-3 text-sm bg-transparent focus:outline-none"
                         />
                         <button
                           type="button"
                           data-onclick="openUserQrScanner('tx')"
                           title="Scan user profile QR"
                           aria-label="Scan user QR"
-                          className="px-3 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/40 border-l border-slate-200 dark:border-slate-700 flex items-center gap-1 text-[11px] font-bold shrink-0 transition cursor-pointer"
+                          className="px-3 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/40 border-l border-slate-200 dark:border-slate-700 flex items-center gap-1.5 text-[11px] font-bold shrink-0 transition cursor-pointer self-stretch"
                         >
-                          <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2-2v-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><rect x="7" y="7" width="4" height="4" rx="0.5" /><rect x="13" y="7" width="4" height="4" rx="0.5" /><rect x="7" y="13" width="4" height="4" rx="0.5" /><path d="M13 13h1v1h-1zM16 13v4M13 17h1" /></svg>
+                          <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><rect x="7" y="7" width="4" height="4" rx="0.5" /><rect x="13" y="7" width="4" height="4" rx="0.5" /><rect x="7" y="13" width="4" height="4" rx="0.5" /><path d="M13 13h1v1h-1zM16 13v4M13 17h1" /></svg>
                           <span className="hidden sm:inline">Scan</span>
                         </button>
                         <span className="px-3 py-2 text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-700/70 border-l border-slate-200 dark:border-slate-700 flex items-center select-none shrink-0">@gmail.com</span>
@@ -83,78 +86,101 @@ export default function TxEntryModal() {
                     <div id="tx-party-status" className="hidden"></div>
                   </div>
                   <div id="tx-party-quick-wrap" className="hidden space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between px-1">
                       <p className="pm-kicker">Recent Contacts</p>
-                      <span className="text-[10px] font-semibold text-slate-400">Tap to select</span>
+                      <span className="text-[10px] font-semibold text-slate-400">Tap to fill</span>
                     </div>
                     <div id="tx-party-quick" className="flex flex-wrap gap-1.5"></div>
                   </div>
-                  <div className="flex items-start gap-2 px-1 text-[11px] text-slate-400">
-                    <svg className="w-3.5 h-3.5 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path strokeLinecap="round" d="M12 16v-4M12 8h.01" /></svg>
-                    <span>Type a Gmail username, pick a recent contact, or scan their profile QR to continue.</span>
+                  <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                    <svg className="w-4 h-4 mt-0.5 shrink-0 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path strokeLinecap="round" d="M12 16v-4M12 8h.01" /></svg>
+                    <span>Type a Gmail username, pick a recent contact, or scan their profile QR. You can continue even if they haven&apos;t registered yet.</span>
                   </div>
                 </section>
 
                 {/* STEP 2: ITEMS */}
-                <section id="tx-step-2" className="pm-step-panel hidden space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="pm-kicker">Step 02 • Stock</p>
-                      <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Select Items</p>
+                <section id="tx-step-2" className="pm-step-panel hidden space-y-4">
+                  <div className="pm-card p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-2xl pm-soft-card flex items-center justify-center shrink-0">
+                        <svg className="w-5 h-5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7l-8 4-8-4m16 0-8-4-8 4m16 0v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="pm-kicker">Step 02 • Stock</p>
+                        <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Select Items</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Add items now, or skip for a payment-only entry.</p>
+                      </div>
                     </div>
-                    <button type="button" data-onclick="openItemPickerModal()" className="pm-primary inline-flex items-center gap-1.5 !py-2 !px-3.5 !rounded-xl !shadow-none text-[11px] font-extrabold">
+                    <button type="button" data-onclick="openItemPickerModal()" className="pm-primary inline-flex items-center gap-1.5 !py-2.5 !px-3.5 !rounded-xl !shadow-none text-[11px] font-extrabold shrink-0">
                       <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
                       <span>Add Item</span>
                     </button>
                   </div>
                   <div id="tx-items-list" className="space-y-2.5"></div>
-                  <div id="tx-items-total" className="pm-soft-card flex items-center justify-between gap-2 px-4 py-3">
+                  <div id="tx-items-total" className="pm-soft-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
                     <div>
-                      <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Items Subtotal</p>
-                      <p className="text-[10px] text-slate-400">Live total from editable rates</p>
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200">Items Subtotal</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Calculated from item rates × quantity</p>
                     </div>
-                    <span id="tx-items-total-value" className="text-lg font-extrabold tabular-nums pm-accent-text">₹0</span>
+                    <span id="tx-items-total-value" className="text-xl font-extrabold tabular-nums pm-accent-text">₹0</span>
                   </div>
-                  <p className="text-[10px] text-slate-400 px-1">You can edit each item&apos;s rate &amp; quantity, or skip items for a payment-only entry.</p>
                 </section>
 
                 {/* STEP 3: PAYMENT & DETAILS */}
                 <section id="tx-step-3" className="pm-step-panel hidden space-y-4">
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label htmlFor="tx-date" className="pm-label">Date</label>
-                      <input id="tx-date" type="date" required className="pm-field" />
+                  <div className="pm-card p-4 space-y-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
+                        <svg className="w-4 h-4 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                      </div>
+                      <div>
+                        <p className="pm-kicker">Entry Details</p>
+                        <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Date &amp; Time</p>
+                      </div>
                     </div>
-                    <div>
-                      <label htmlFor="tx-time" className="pm-label">Time</label>
-                      <input id="tx-time" type="time" required className="pm-field" />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label htmlFor="tx-date" className="pm-label">Date</label>
+                        <input id="tx-date" type="date" required className="pm-field" />
+                      </div>
+                      <div>
+                        <label htmlFor="tx-time" className="pm-label">Time</label>
+                        <input id="tx-time" type="time" required className="pm-field" />
+                      </div>
                     </div>
                   </div>
 
-                  <div className="pm-soft-card p-4">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <label htmlFor="tx-amount" className="pm-label !mb-0">Net Amount (₹) <span className="text-[9px] font-extrabold uppercase tracking-wider pm-accent-text">• Auto</span></label>
-                      <span className="pm-kicker">Total</span>
+                  <div className="pm-soft-card p-4 sm:p-5 rounded-2xl border border-slate-100 dark:border-slate-800">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <label htmlFor="tx-amount" className="pm-label !mb-1">Net Amount <span className="text-[9px] font-extrabold uppercase tracking-wider pm-accent-text">• Auto</span></label>
+                        <p className="text-[10px] text-slate-400">Total after discount</p>
+                      </div>
+                      <span className="px-2 py-1 rounded-lg bg-white/70 dark:bg-slate-900/40 border border-slate-200/70 dark:border-slate-700 text-[9px] font-extrabold uppercase tracking-wider text-slate-500">Total</span>
                     </div>
-                    <input id="tx-amount" type="number" step="0.01" min="0" readOnly disabled placeholder="0.00" className="pm-field !text-2xl !font-extrabold !tracking-tight !py-1.5 !mt-2 tabular-nums" />
-                    <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-1.5">Add item(s) or payment(s) to calculate</p>
+                    <div className="mt-3 flex items-end gap-2">
+                      <span className="text-2xl font-extrabold text-slate-400 leading-none pb-1">₹</span>
+                      <input id="tx-amount" type="number" step="0.01" min="0" readOnly disabled placeholder="0.00" className="pm-field !text-3xl !font-extrabold !tracking-tight !py-1 !px-0 !bg-transparent !border-0 !shadow-none !ring-0 tabular-nums !mt-0" />
+                    </div>
+                    <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-2">Add item(s) or payment(s) to calculate</p>
                   </div>
 
-                  <div className="space-y-2.5">
+                  <div className="pm-card p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-9 h-9 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
-                          <svg className="w-4.5 h-4.5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2.5" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></svg>
+                          <svg className="w-4 h-4 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2.5" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></svg>
                         </div>
                         <div className="min-w-0">
                           <p className="pm-kicker">Step 03 • Settlement</p>
                           <div className="flex items-center gap-1.5">
-                            <label className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Payment(s)</label>
+                            <label className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Payments</label>
                             <span id="tx-dated-payments-count" className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold pm-soft-card pm-accent-text leading-none">1</span>
                           </div>
+                          <p className="text-[10px] text-slate-400 mt-0.5">Record how much was paid now.</p>
                         </div>
                       </div>
-                      <button type="button" data-onclick="addTxPaymentDateRow()" className="pm-chip !py-1.5 !px-2.5 !text-[10px] !rounded-xl shrink-0">
+                      <button type="button" data-onclick="addTxPaymentDateRow()" className="pm-chip !py-2 !px-3 !text-[10px] !rounded-xl shrink-0">
                         <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
                         <span>Add Payment</span>
                       </button>
@@ -163,24 +189,27 @@ export default function TxEntryModal() {
                     <p id="tx-split-status" className="hidden"></p>
                   </div>
 
-                  <div className="pm-card p-3.5 space-y-2.5">
+                  <div className="pm-card p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="tx-discount-value" className="pm-label !mb-0">Discount (Optional)</label>
-                      <div className="pm-seg !w-24">
+                      <div>
+                        <label htmlFor="tx-discount-value" className="pm-label !mb-0">Discount <span className="text-slate-400 font-semibold normal-case tracking-normal">(optional)</span></label>
+                        <p className="text-[10px] text-slate-400 mt-0.5">Reduce the net total if needed.</p>
+                      </div>
+                      <div className="pm-seg !w-24 shrink-0">
                         <button id="tx-disc-btn-flat" type="button" data-onclick="setTxDiscountType('flat')" data-active="true" className="pm-seg-btn">₹</button>
                         <button id="tx-disc-btn-pct" type="button" data-onclick="setTxDiscountType('percent')" data-active="false" className="pm-seg-btn">%</button>
                       </div>
                     </div>
                     <input id="tx-discount-type" type="hidden" defaultValue="flat" />
                     <div className="flex items-center gap-2">
-                      <input id="tx-discount-value" type="number" step="0.01" min="0" defaultValue="" data-oninput="syncTxAmount()" placeholder="0.00" className="pm-field !py-2 !text-xs" />
-                      <span id="tx-discount-preview" className="text-[11px] font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">— ₹0</span>
+                      <input id="tx-discount-value" type="number" step="0.01" min="0" defaultValue="" data-oninput="syncTxAmount()" placeholder="0.00" className="pm-field !py-2.5 !text-sm" />
+                      <span id="tx-discount-preview" className="text-[11px] font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0 min-w-[44px] text-right">— ₹0</span>
                     </div>
                   </div>
 
-                  <div>
-                    <label htmlFor="tx-notes" className="pm-label">Notes</label>
-                    <input id="tx-notes" type="text" placeholder="Optional note for this entry" className="pm-field" />
+                  <div className="pm-card p-4">
+                    <label htmlFor="tx-notes" className="pm-label">Notes <span className="text-slate-400 font-semibold normal-case tracking-normal">(optional)</span></label>
+                    <input id="tx-notes" type="text" placeholder="Add a note for this entry" className="pm-field" />
                   </div>
                 </section>
               </div>
@@ -194,7 +223,7 @@ export default function TxEntryModal() {
                   <span>Next: Items</span>
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7" /></svg>
                 </button>
-                <button id="tx-submit-btn" type="submit" className="pm-primary hidden flex-1 py-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2">
+                <button id="tx-submit-btn" type="submit" className="pm-primary hidden flex-1 py-3 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>
                   <span>Save Entry</span>
                 </button>
