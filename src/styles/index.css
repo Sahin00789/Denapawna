@@ -363,9 +363,7 @@ html, body {
     box-shadow: none !important;
     overflow: hidden !important;
   }
-  #bill-print-area .bill-sheet .p-4,
-  #bill-print-area .bill-sheet .p-5,
-  #bill-print-area .bill-sheet .sm\:p-5 { padding: 8px !important; }
+  #bill-print-area .bill-sheet .p-4 { padding: 8px !important; }
   #bill-print-area .bill-sheet .p-3,
   #bill-print-area .bill-sheet .p-3\.5 { padding: 6px !important; }
   #bill-print-area .bill-sheet .space-y-3\.5 > * + *,
@@ -376,8 +374,7 @@ html, body {
   #bill-print-area .bill-sheet .py-2\.5 { padding-top: 4px !important; padding-bottom: 4px !important; }
   #bill-print-area .bill-sheet table { font-size: 9px !important; }
   #bill-print-area .bill-sheet .text-base,
-  #bill-print-area .bill-sheet .text-lg,
-  #bill-print-area .bill-sheet .sm\:text-lg { font-size: 13px !important; }
+  #bill-print-area .bill-sheet .text-lg { font-size: 13px !important; }
   #bill-print-area .bill-sheet #bill-qr { width: 64px !important; height: 64px !important; }
   #bill-print-area .bill-sheet .bill-no-break { break-inside: avoid; page-break-inside: avoid; }
   /* Neutralize dark theme backgrounds/borders when printing from a dark session */

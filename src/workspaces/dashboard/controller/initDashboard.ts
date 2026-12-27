@@ -4689,6 +4689,25 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (body) body.innerHTML = renderPartyLedgerHtml(kind, party);
   }
 
+  function syncCustomerDueFilterButtons() {
+    const activeStyles: Record<'all' | 'highest' | 'oldest', string> = {
+      all: 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm',
+      highest: 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 shadow-sm',
+      oldest: 'bg-amber-50 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 shadow-sm',
+    };
+    (['all', 'highest', 'oldest'] as const).forEach(f => {
+      const btn = document.getElementById(`customers-filter-${f}`);
+      if (!btn) return;
+      const active = customerDueFilter === f;
+      btn.className = `py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${active ? activeStyles[f] : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'}`;
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  function setCustomerDueFilter(filter: 'all' | 'highest' | 'oldest') {
+    customerDueFilter = filter;
+    renderParties('customers');
+  }
+
   function renderParties(kind: PartyKind) {
     const meta = PARTY_META[kind];
     const parties = getPartiesByKind(kind);
@@ -4732,12 +4751,44 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!container) return;
     const searchEl = document.getElementById(`${kind}-search`) as HTMLInputElement | null;
     const q = ((searchEl && searchEl.value) || '').toLowerCase().trim();
+    const dueFilter = kind === 'customers' ? customerDueFilter : 'all';
+    if (kind === 'customers') syncCustomerDueFilterButtons();
 
-    const list = parties.filter(p => !q || `${p.name} ${p.email} ${p.notes}`.toLowerCase().includes(q));
+    const rows = parties
+      .filter(p => !q || `${p.name} ${p.email} ${p.notes}`.toLowerCase().includes(q))
+      .map(p => {
+        const dues = getPendingDues(kind, p.key);
+        return {
+          p,
+          pendingDue: dues.reduce((s, e) => s + e.remaining, 0),
+          oldestDueDate: dues[0]?.date || '',
+        };
+      });
+    const dueRows = rows.filter(r => r.pendingDue > 0.004);
+    const oldestKey = (d: string) => d || '9999-12-31';
+    let list = rows;
+    if (dueFilter === 'highest') {
+      list = dueRows.sort((a, b) => b.pendingDue - a.pendingDue || oldestKey(a.oldestDueDate).localeCompare(oldestKey(b.oldestDueDate)) || a.p.name.localeCompare(b.p.name));
+    } else if (dueFilter === 'oldest') {
+      list = dueRows.sort((a, b) => oldestKey(a.oldestDueDate).localeCompare(oldestKey(b.oldestDueDate)) || b.pendingDue - a.pendingDue || a.p.name.localeCompare(b.p.name));
+    }
+    const summaryEl = document.getElementById('customers-due-summary');
+    if (summaryEl && kind === 'customers') {
+      if (dueFilter === 'all') {
+        summaryEl.classList.add('hidden');
+        summaryEl.textContent = '';
+      } else {
+        summaryEl.classList.remove('hidden');
+        const totalDue = dueRows.reduce((s, r) => s + r.pendingDue, 0);
+        summaryEl.innerHTML = `${dueFilter === 'highest' ? 'Highest unpaid balance first' : 'Longest unpaid dues first'} • ${dueRows.length} ${dueRows.length === 1 ? 'customer' : 'customers'} • <span class="font-extrabold text-amber-600 dark:text-amber-400">${formatINR(totalDue)}</span> total due`;
+      }
+    }
     if (!list.length) {
       const hint = q
-        ? `No matching ${meta.title.toLowerCase()} found.`
-        : `No ${meta.singular.toLowerCase()}s yet. Tap + Add ${meta.singular} to add one, or ${meta.title} appear here automatically from ${meta.type === 'in' ? 'Purchase' : 'Sell'} entries.`;
+        ? dueFilter === 'all' ? `No matching ${meta.title.toLowerCase()} found.` : `No matching ${meta.title.toLowerCase()} with pending dues found.`
+        : dueFilter !== 'all'
+          ? `No ${meta.singular.toLowerCase()}s with pending dues yet.`
+          : `No ${meta.singular.toLowerCase()}s yet. Tap + Add ${meta.singular} to add one, or ${meta.title} appear here automatically from ${meta.type === 'in' ? 'Purchase' : 'Sell'} entries.`;
       container.innerHTML = `<div class="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">${escapeHtml(hint)}</div>`;
       return;
     }
@@ -4756,8 +4807,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300';
     const txActionLabel = isCustomers ? 'Sell' : 'Purchase';
 
-    container.innerHTML = list.map(p => {
-      const pendingDue = getPendingDues(kind, p.key).reduce((s, e) => s + e.remaining, 0);
+    container.innerHTML = list.map(({ p, pendingDue, oldestDueDate }) => {
       const statusBadge = pendingDue > 0.004
         ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 shrink-0">Due</span>`
         : p.kindEntries > 0
@@ -4786,6 +4836,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               ${statusBadge}
             </div>
             <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(metaSub)}${p.lastDate ? ` • ${escapeHtml(p.lastDate)}` : ''}</p>
+            ${dueFilter !== 'all' && oldestDueDate ? `<p class="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">Due since ${escapeHtml(formatBillDate(oldestDueDate))}</p>` : ''}
             ${p.notes ? `<p class="text-[10px] text-slate-400 dark:text-slate-500 break-words mt-0.5">${escapeHtml(p.notes)}</p>` : ''}
           </div>
           <svg class="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0 mt-1" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
@@ -4807,17 +4858,28 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         </div>
 
         <div class="flex items-center gap-2 pt-0.5" onclick="event.stopPropagation()">
-          <button type="button" onclick="openTxFromParty('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl ${actionPrimaryCls} text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
+          <button type="button" onclick="event.stopPropagation(); openTxFromParty('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl ${actionPrimaryCls} text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
             ${txActionLabel}
           </button>
-          ${pendingDue > 0.004 ? `<button type="button" onclick="sendDueReminder('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">Remind</button>` : ''}
-          <button type="button" onclick="openPartyLedger('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
+          ${pendingDue > 0.004 ? `<a href="${escapeHtml(buildDueReminderUrl(kind, p, pendingDue))}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="flex-1 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">Remind</a>` : ''}
+          <button type="button" onclick="event.stopPropagation(); openPartyLedger('${kind}', ${jsArg(p.key)})" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer">
             Ledger
           </button>
         </div>
       </div>`;
     }).join('');
+  }
+  function buildDueReminderUrl(kind: PartyKind, party: { name: string; notes?: string }, pendingDue: number): string {
+    const bizName = state.hasBusiness && state.business?.name ? String(state.business.name).trim() : 'Denapawna';
+    const digitsMatch = String(party.notes || '').match(/(?:\+?91[\s-]?)?([6-9]\d{9})/);
+    const phone = digitsMatch ? `91${digitsMatch[1]}` : '';
+    const msg = kind === 'customers'
+      ? `Namaste ${party.name},\nReminder from *${bizName}*: your pending due balance is *${formatINR(pendingDue)}*.\nKindly settle when convenient. Thank you!`
+      : `Namaste ${party.name},\nNote from *${bizName}*: pending payable balance is *${formatINR(pendingDue)}*. We will update once settled. Thank you!`;
+    return phone
+      ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
   }
   // FREE 1-TAP WHATSAPP DUE REMINDER (no API key or OTP required)
   function sendDueReminder(kind: PartyKind, key: string) {
@@ -4828,16 +4890,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       showToast('No pending due for this contact');
       return;
     }
-    const bizName = state.hasBusiness && state.business?.name ? String(state.business.name).trim() : 'Denapawna';
-    const digitsMatch = String(party.notes || '').match(/(?:\+?91[\s-]?)?([6-9]\d{9})/);
-    const phone = digitsMatch ? `91${digitsMatch[1]}` : '';
-    const msg = kind === 'customers'
-      ? `Namaste ${party.name},\nReminder from *${bizName}*: your pending due balance is *${formatINR(pendingDue)}*.\nKindly settle when convenient. Thank you!`
-      : `Namaste ${party.name},\nNote from *${bizName}*: pending payable balance is *${formatINR(pendingDue)}*. We will update once settled. Thank you!`;
-    const url = phone
-      ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(buildDueReminderUrl(kind, party, pendingDue), '_blank', 'noopener,noreferrer');
   }
 
   // FULL JSON BACKUP & RESTORE
@@ -5195,7 +5248,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

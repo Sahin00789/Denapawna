@@ -56,6 +56,41 @@ export default function CustomersPage() {
         />
       </div>
 
+      {/* DUE FILTERS */}
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80">
+        <button
+          id="customers-filter-all"
+          type="button"
+          data-onclick="setCustomerDueFilter('all')"
+          title="All customers"
+          aria-pressed="true"
+          className="py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer"
+        >
+          All
+        </button>
+        <button
+          id="customers-filter-highest"
+          type="button"
+          data-onclick="setCustomerDueFilter('highest')"
+          title="Highest unpaid balance first"
+          aria-pressed="false"
+          className="py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer"
+        >
+          Highest Due
+        </button>
+        <button
+          id="customers-filter-oldest"
+          type="button"
+          data-onclick="setCustomerDueFilter('oldest')"
+          title="Longest unpaid dues first"
+          aria-pressed="false"
+          className="py-2 px-1 rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer"
+        >
+          Aged Dues
+        </button>
+      </div>
+      <p id="customers-due-summary" className="hidden px-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400"></p>
+
       {/* USER DIRECTORY / USER LEDGER */}
       <div id="customers-list" className="space-y-2.5"></div>
     </SecondaryPageLayout>
