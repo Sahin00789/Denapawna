@@ -375,9 +375,9 @@ function buildItemsTableHtml(
 
 function buildQrCornerHtml(accentCls: string, borderCls: string, bgCls: string): string {
   return `
-    <div class="inline-flex flex-col items-center gap-1 p-1.5 rounded-xl ${bgCls} border ${borderCls} shrink-0">
-      <div id="bill-qr" class="bill-qr w-[72px] h-[72px] rounded-lg bg-white p-0.5 border border-slate-100 flex items-center justify-center overflow-hidden [&>svg]:w-full [&>svg]:h-full [&>canvas]:w-full [&>canvas]:h-full"></div>
-      <span class="text-[8px] font-extrabold uppercase tracking-wider ${accentCls} leading-none">Scan to verify</span>
+    <div class="inline-flex flex-col items-center gap-0.5 p-1 rounded-lg ${bgCls} border ${borderCls} shrink-0">
+      <div id="bill-qr" class="bill-qr w-[58px] h-[58px] rounded-md bg-white p-0.5 border border-slate-100 flex items-center justify-center overflow-hidden [&>svg]:w-full [&>svg]:h-full [&>canvas]:w-full [&>canvas]:h-full"></div>
+      <span class="text-[7px] font-extrabold uppercase tracking-wider ${accentCls} leading-none">Verify</span>
     </div>`;
 }
 
@@ -486,10 +486,13 @@ function renderStandardBillSheetHtml(bill: BillSnapshot, isIn: boolean): string 
       </div>
 
       <div class="bill-pad p-4 space-y-3.5">
-        <div class="px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-          <p class="text-[9px] font-extrabold uppercase tracking-wider ${theme.accent}">${theme.partyLabel}</p>
-          <p class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.party)}</p>
-          ${partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(partyEmail)}</p>` : ''}
+        <div class="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5">
+          <div class="min-w-0 flex-1">
+            <p class="text-[9px] font-extrabold uppercase tracking-wider ${theme.accent}">${theme.partyLabel}</p>
+            <p class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.party)}</p>
+            ${partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(partyEmail)}</p>` : ''}
+          </div>
+          ${buildQrCornerHtml(theme.accent, theme.tblBorder, theme.qrBg)}
         </div>
 
         <div class="rounded-lg border ${theme.tblBorder} overflow-hidden">
@@ -509,15 +512,12 @@ function renderStandardBillSheetHtml(bill: BillSnapshot, isIn: boolean): string 
             </div>
           </div>
 
-          <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-            <div class="min-w-0 space-y-1.5">
-              <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
-                <p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-snug mt-0.5 break-words">${escapeHtml(wordsText)}</p>
-              </div>
-              ${bill.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 px-1 break-words"><span class="font-bold text-slate-700 dark:text-slate-200">Note:</span> ${escapeHtml(bill.notes)}</p>` : ''}
+          <div class="space-y-1.5">
+            <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+              <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
+              <p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-snug mt-0.5 break-words">${escapeHtml(wordsText)}</p>
             </div>
-            ${buildQrCornerHtml(theme.accent, theme.tblBorder, theme.qrBg)}
+            ${bill.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 px-1 break-words"><span class="font-bold text-slate-700 dark:text-slate-200">Note:</span> ${escapeHtml(bill.notes)}</p>` : ''}
           </div>
         </div>
       </div>
@@ -584,10 +584,13 @@ function renderStatementBillSheetHtml(bill: BillSnapshot): string {
       </div>
 
       <div class="bill-pad p-4 space-y-3.5">
-        <div class="px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-          <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Party</p>
-          <p class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.party)}</p>
-          ${partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(partyEmail)}</p>` : ''}
+        <div class="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5">
+          <div class="min-w-0 flex-1">
+            <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Party</p>
+            <p class="text-sm font-extrabold text-slate-900 dark:text-white break-words">${escapeHtml(bill.party)}</p>
+            ${partyEmail ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 break-words">${escapeHtml(partyEmail)}</p>` : ''}
+          </div>
+          ${buildQrCornerHtml('text-slate-600 dark:text-slate-300', 'border-slate-200 dark:border-slate-700', 'bg-white dark:bg-slate-900/60')}
         </div>
 
         <div class="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
@@ -618,15 +621,12 @@ function renderStatementBillSheetHtml(bill: BillSnapshot): string {
             </div>
           </div>
 
-          <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-            <div class="min-w-0 space-y-1.5">
-              <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
-                <p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-snug mt-0.5 break-words">${escapeHtml(wordsText)}</p>
-              </div>
-              ${bill.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 px-1 break-words"><span class="font-bold text-slate-700 dark:text-slate-200">Note:</span> ${escapeHtml(bill.notes)}</p>` : ''}
+          <div class="space-y-1.5">
+            <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+              <p class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">Amount in Words</p>
+              <p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-snug mt-0.5 break-words">${escapeHtml(wordsText)}</p>
             </div>
-            ${buildQrCornerHtml('text-slate-600 dark:text-slate-300', 'border-slate-200 dark:border-slate-700', 'bg-slate-50/70 dark:bg-slate-800/40')}
+            ${bill.notes ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 px-1 break-words"><span class="font-bold text-slate-700 dark:text-slate-200">Note:</span> ${escapeHtml(bill.notes)}</p>` : ''}
           </div>
         </div>
       </div>

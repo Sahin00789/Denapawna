@@ -375,7 +375,7 @@ html, body {
   #bill-print-area .bill-sheet table { font-size: 9px !important; }
   #bill-print-area .bill-sheet .text-base,
   #bill-print-area .bill-sheet .text-lg { font-size: 13px !important; }
-  #bill-print-area .bill-sheet #bill-qr { width: 64px !important; height: 64px !important; }
+  #bill-print-area .bill-sheet #bill-qr { width: 52px !important; height: 52px !important; }
   #bill-print-area .bill-sheet .bill-no-break { break-inside: avoid; page-break-inside: avoid; }
   /* Neutralize dark theme backgrounds/borders when printing from a dark session */
   #bill-print-area [class*="dark:bg-"] { background-color: transparent !important; }
