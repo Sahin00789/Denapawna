@@ -1535,19 +1535,50 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!txDatedPayments.length) {
       txDatedPayments = [{ date: (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO(), time: cleanTime((document.getElementById('tx-time') as HTMLInputElement | null)?.value) || nowTimeHHMM(), mode: 'Cash', amount: 0 }];
     }
+    const countEl = document.getElementById('tx-dated-payments-count');
+    if (countEl) countEl.textContent = String(txDatedPayments.length);
     const showRemove = txDatedPayments.length > 1;
-    container.className = 'space-y-2';
+    container.className = 'space-y-2.5';
     container.innerHTML = txDatedPayments.map((p, idx) => `
-      <div class="pm-card !rounded-xl !p-2.5 grid ${showRemove ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
-        <div class="flex flex-col gap-1.5 min-w-0">
-          <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
-          <input type="time" value="${escapeHtml(p.time)}" onchange="updateTxPaymentDateRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
+      <div class="pm-card !rounded-2xl overflow-hidden">
+        <div class="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-7 h-7 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
+              <svg class="w-3.5 h-3.5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2.5" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></svg>
+            </span>
+            <div class="min-w-0">
+              <p class="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Payment ${idx + 1}</p>
+              <p class="text-[9px] font-semibold text-slate-400 leading-tight mt-0.5">${escapeHtml(formatBillDateTime(p.date, p.time))}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60">${escapeHtml(p.mode)}</span>
+            ${showRemove ? `<button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
+          </div>
         </div>
-        <select onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="pm-field !px-2 !py-1.5 !text-[11px] !font-extrabold !w-auto">
-          ${PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${p.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
-        </select>
-        <input type="number" step="0.01" min="0" value="${p.amount > 0 ? p.amount : ''}" oninput="updateTxPaymentDateRow(${idx}, 'amount', this.value)" placeholder="₹0" aria-label="Payment amount" class="pm-field !w-20 sm:!w-24 !px-2 !py-1.5 !text-xs !font-extrabold !text-right" />
-        ${showRemove ? `<button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
+        <div class="p-3 grid grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="tx-pay-date-${idx}">Date</label>
+            <input id="tx-pay-date-${idx}" type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
+          </div>
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="tx-pay-time-${idx}">Time</label>
+            <input id="tx-pay-time-${idx}" type="time" value="${escapeHtml(p.time)}" onchange="updateTxPaymentDateRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
+          </div>
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="tx-pay-mode-${idx}">Mode</label>
+            <select id="tx-pay-mode-${idx}" onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="pm-field !px-2 !py-1.5 !text-[11px] !font-extrabold">
+              ${PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${p.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="tx-pay-amount-${idx}">Amount</label>
+            <div class="relative">
+              <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-extrabold pm-accent-text">₹</span>
+              <input id="tx-pay-amount-${idx}" type="number" step="0.01" min="0" value="${p.amount > 0 ? p.amount : ''}" oninput="updateTxPaymentDateRow(${idx}, 'amount', this.value)" placeholder="0" aria-label="Payment amount" class="pm-field !pl-6 !px-2 !py-1.5 !text-xs !font-extrabold !text-right" />
+            </div>
+          </div>
+        </div>
       </div>`).join('');
   }
   function addTxPaymentDateRow() {
@@ -4214,17 +4245,47 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function renderDuePaymentRows() {
     const wrap = document.getElementById('due-payments-list');
     if (!wrap) return;
+    wrap.className = 'space-y-2.5';
     wrap.innerHTML = duePaymentRows.map((row, idx) => `
-      <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid ${duePaymentRows.length > 1 ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
-        <div class="flex flex-col gap-1 min-w-0">
-          <input type="date" value="${escapeHtml(row.date)}" onchange="updateDuePaymentRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-          <input type="time" value="${escapeHtml(row.time)}" onchange="updateDuePaymentRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+      <div class="pm-card !rounded-2xl overflow-hidden">
+        <div class="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-7 h-7 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
+              <svg class="w-3.5 h-3.5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2.5" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></svg>
+            </span>
+            <div class="min-w-0">
+              <p class="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Payment ${idx + 1}</p>
+              <p class="text-[9px] font-semibold text-slate-400 leading-tight mt-0.5">${escapeHtml(formatBillDateTime(row.date, row.time))}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60">${escapeHtml(row.mode)}</span>
+            ${duePaymentRows.length > 1 ? `<button type="button" onclick="removeDuePaymentRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
+          </div>
         </div>
-        <select onchange="updateDuePaymentRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-          ${DUE_PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${row.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
-        </select>
-        <input type="number" step="0.01" min="0.01" value="${row.amount > 0 ? row.amount : ''}" oninput="updateDuePaymentRow(${idx}, 'amount', this.value)" placeholder="₹0.00" aria-label="Payment amount" required class="w-24 px-2 py-1.5 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-        ${duePaymentRows.length > 1 ? `<button type="button" onclick="removeDuePaymentRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
+        <div class="p-3 grid grid-cols-2 gap-2.5">
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="due-pay-date-${idx}">Date</label>
+            <input id="due-pay-date-${idx}" type="date" value="${escapeHtml(row.date)}" onchange="updateDuePaymentRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
+          </div>
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="due-pay-time-${idx}">Time</label>
+            <input id="due-pay-time-${idx}" type="time" value="${escapeHtml(row.time)}" onchange="updateDuePaymentRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
+          </div>
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="due-pay-mode-${idx}">Mode</label>
+            <select id="due-pay-mode-${idx}" onchange="updateDuePaymentRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="pm-field !px-2 !py-1.5 !text-[11px] !font-extrabold">
+              ${DUE_PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${row.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="min-w-0">
+            <label class="pm-label !mb-1 !text-[9px] !uppercase !tracking-wider" for="due-pay-amount-${idx}">Amount</label>
+            <div class="relative">
+              <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-extrabold pm-accent-text">₹</span>
+              <input id="due-pay-amount-${idx}" type="number" step="0.01" min="0.01" value="${row.amount > 0 ? row.amount : ''}" oninput="updateDuePaymentRow(${idx}, 'amount', this.value)" placeholder="0" aria-label="Payment amount" required class="pm-field !pl-6 !px-2 !py-1.5 !text-xs !font-extrabold !text-right" />
+            </div>
+          </div>
+        </div>
       </div>`).join('');
   }
   function addDuePaymentRow() {

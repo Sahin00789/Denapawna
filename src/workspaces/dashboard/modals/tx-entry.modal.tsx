@@ -140,18 +140,26 @@ export default function TxEntryModal() {
                     <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-1.5">Add item(s) or payment(s) to calculate</p>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="pm-kicker">Step 03 • Settlement</p>
-                        <label className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Payment(s)</label>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl pm-soft-card flex items-center justify-center shrink-0">
+                          <svg className="w-4.5 h-4.5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2.5" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></svg>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="pm-kicker">Step 03 • Settlement</p>
+                          <div className="flex items-center gap-1.5">
+                            <label className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Payment(s)</label>
+                            <span id="tx-dated-payments-count" className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold pm-soft-card pm-accent-text leading-none">1</span>
+                          </div>
+                        </div>
                       </div>
-                      <button type="button" data-onclick="addTxPaymentDateRow()" className="pm-chip !py-1.5 !px-2.5 !text-[10px] !rounded-xl">
+                      <button type="button" data-onclick="addTxPaymentDateRow()" className="pm-chip !py-1.5 !px-2.5 !text-[10px] !rounded-xl shrink-0">
                         <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
                         <span>Add Payment</span>
                       </button>
                     </div>
-                    <div id="tx-dated-payments" className="space-y-1.5"></div>
+                    <div id="tx-dated-payments" className="space-y-2.5"></div>
                     <p id="tx-split-status" className="hidden"></p>
                   </div>
 
