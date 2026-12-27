@@ -74,6 +74,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   const DUE_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
   let txModes: string[] = ['Cash'];
   let txModeAmounts: Record<string, number> = {};
+  let txStep = 1;
+  let resolvedTxParty: { name: string; email: string; isRegistered: boolean } | null = null;
   let txDatedPayments: Array<{ date: string; time: string; mode: string; amount: number }> = [];
   let dueMode = 'Cash';
   let duePaymentRows: Array<{ date: string; time: string; mode: string; amount: number }> = [];
@@ -1005,7 +1007,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }).join('');
   }
 
-  const TX_AMOUNT_AUTO_CLS = 'w-full px-3 py-2 text-sm font-bold rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 cursor-not-allowed focus:outline-none';
+  const TX_AMOUNT_AUTO_CLS = 'pm-field !text-2xl !font-extrabold !tracking-tight !py-1.5 tabular-nums';
   function getTxItemsTotal() {
     return txItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
   }
@@ -1041,8 +1043,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (el) el.value = t;
     const flatBtn = document.getElementById('tx-disc-btn-flat');
     const pctBtn = document.getElementById('tx-disc-btn-pct');
-    if (flatBtn) flatBtn.className = `px-2.5 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${t === 'flat' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
-    if (pctBtn) pctBtn.className = `px-2.5 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${t === 'percent' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    if (flatBtn) flatBtn.setAttribute('data-active', t === 'flat' ? 'true' : 'false');
+    if (pctBtn) pctBtn.setAttribute('data-active', t === 'percent' ? 'true' : 'false');
     syncTxAmount();
   }
   function syncTxAmount() {
@@ -1058,6 +1060,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const disc = getTxDiscount(subtotal);
     const netAmount = Math.max(0, Math.round((subtotal - disc.amount) * 100) / 100);
     amtEl.value = subtotal > 0 ? netAmount.toFixed(2) : '';
+    const itemsTotalEl = document.getElementById('tx-items-total-value');
+    if (itemsTotalEl) itemsTotalEl.textContent = formatINR(getTxItemsTotal());
 
     if (discPreviewEl) {
       discPreviewEl.textContent = disc.amount > 0
@@ -1075,7 +1079,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         hintEl.textContent = disc.amount > 0
           ? `${formatINR(subtotal)} − ${formatINR(disc.amount)} discount (${srcText})`
           : `Auto-calculated from ${srcText}`;
-        hintEl.className = 'block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mt-1';
+        hintEl.className = 'block text-[10px] font-bold pm-accent-text mt-1.5';
       }
     }
 
@@ -1087,23 +1091,23 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (splitStatus) {
       if (disc.overLimit) {
         splitStatus.textContent = disc.type === 'percent' ? 'Discount cannot exceed 100%' : `Discount cannot exceed subtotal (${formatINR(subtotal)})`;
-        splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+        splitStatus.className = 'px-3 py-2 rounded-xl text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400';
       } else if (datedMode && fromItems) {
         const target = netAmount;
         const creditAmt = Math.round((target - datedTotal) * 100) / 100;
         if (creditAmt < -0.009) {
           splitStatus.textContent = `Payments (${formatINR(datedTotal)}) exceed net total (${formatINR(target)})`;
-          splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+          splitStatus.className = 'px-3 py-2 rounded-xl text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400';
         } else if (creditAmt > 0.009) {
           splitStatus.innerHTML = `<span class="text-amber-700 dark:text-amber-400">Paid ${formatINR(datedTotal)} • Auto Credit: <b>${formatINR(creditAmt)}</b></span> <button type="button" onclick="addRemainingTxPaymentDate()" class="underline font-extrabold text-emerald-600 dark:text-emerald-400 cursor-pointer ml-1">+ Pay remaining</button>`;
-          splitStatus.className = 'text-[10px] font-bold pt-1';
+          splitStatus.className = 'px-3 py-2 rounded-xl text-[10px] font-bold bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800';
         } else {
           splitStatus.textContent = `Paid in full (${formatINR(datedTotal)}) • Credit: ₹0`;
-          splitStatus.className = 'text-[10px] font-bold text-emerald-600 dark:text-emerald-400 pt-1';
+          splitStatus.className = 'px-3 py-2 rounded-xl text-[10px] font-bold bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400';
         }
       } else if (!datedMode && txModes.length > 1 && splitsTotal > 0 && fromItems && Math.abs(splitsTotal - netAmount) > 0.009) {
         splitStatus.textContent = `Splits (${formatINR(splitsTotal)}) must match net total (${formatINR(netAmount)})`;
-        splitStatus.className = 'text-[10px] font-bold text-rose-600 dark:text-rose-400 pt-1';
+        splitStatus.className = 'px-3 py-2 rounded-xl text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400';
       } else {
         splitStatus.textContent = '';
         splitStatus.className = 'hidden';
@@ -1114,8 +1118,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function renderTxItems() {
     const container = document.getElementById('tx-items-list');
     if (!container) return;
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
     if (!txItems.length) {
-      container.innerHTML = `<button type="button" onclick="openItemPickerModal()" class="w-full px-3 py-2.5 text-left text-xs font-semibold text-slate-400 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-400 hover:text-emerald-600 transition cursor-pointer">+ Select stock items (optional)</button>`;
+      container.innerHTML = `<button type="button" onclick="openItemPickerModal()" class="pm-empty-add w-full p-5 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 transition cursor-pointer">
+        <span class="mx-auto w-10 h-10 rounded-2xl pm-soft-card flex items-center justify-center mb-2">
+          <svg class="w-5 h-5 pm-accent-text" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+        </span>
+        <span class="block text-xs font-extrabold text-slate-600 dark:text-slate-300">Add stock items</span>
+        <span class="block text-[10px] text-slate-400 mt-0.5">Optional — you can also save a payment-only entry</span>
+      </button>`;
       return;
     }
     container.innerHTML = txItems.map((it, idx) => {
@@ -1128,21 +1139,32 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       });
       const srcTag = it.sourceType === 'company' && it.manufacturer ? it.manufacturer : (it.sourceType === 'local' ? 'Local' : '');
       return `
-      <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border ${it.isNew ? 'border-emerald-300 dark:border-emerald-700' : 'border-slate-200 dark:border-slate-700'} space-y-1.5">
+      <div class="pm-card pm-card-hover p-3 space-y-2.5 ${it.isNew ? '!border-emerald-300 dark:!border-emerald-800' : ''}">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
             ${it.isNew ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 shrink-0">NEW</span>` : ''}
-            <p class="text-xs font-bold break-words">${escapeHtml(it.itemName)}</p>
+            <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(it.itemName)}</p>
             <span class="px-1.5 py-0.5 rounded-full text-[8px] font-bold bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 shrink-0">${escapeHtml(packText)}</span>
             ${srcTag ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] font-bold ${it.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'} shrink-0">${escapeHtml(srcTag)}</span>` : ''}
           </div>
-          <button type="button" onclick="removeTxItem(${idx})" aria-label="Remove item" class="w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
+          <button type="button" onclick="removeTxItem(${idx})" aria-label="Remove item" class="w-7 h-7 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>
         </div>
-        <div class="flex items-center gap-2">
-          <span class="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">${formatINR(it.price)}<span class="text-[10px] font-semibold text-slate-400">/${escapeHtml(it.unit || 'pcs')}</span></span>
-          <span class="text-[10px] text-slate-400">×</span>
-          <input type="number" step="0.001" min="0.001" value="${it.qty}" oninput="updateTxItemQty(${idx}, this.value)" aria-label="Quantity" class="w-16 px-1.5 py-1 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-          <span id="tx-item-sub-${idx}" class="ml-auto text-xs font-extrabold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">${formatINR(it.price * it.qty)}</span>
+        <div class="flex items-end gap-2">
+          <div class="min-w-0">
+            <span class="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">${isIn ? 'Buy' : 'Sell'} Rate</span>
+            <div class="pm-input-group !items-center min-w-0 px-1">
+              <input type="number" step="0.01" min="0" value="${it.price}" oninput="updateTxItemPrice(${idx}, this.value)" aria-label="${isIn ? 'Purchase rate' : 'Selling rate'}" class="w-14 px-0.5 text-xs font-extrabold text-right bg-transparent focus:outline-none" />
+              <span class="text-[10px] font-semibold text-slate-400 shrink-0">/${escapeHtml(it.unit || 'pcs')}</span>
+            </div>
+          </div>
+          <div>
+            <span class="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Qty</span>
+            <input type="number" step="0.001" min="0.001" value="${it.qty}" oninput="updateTxItemQty(${idx}, this.value)" aria-label="Quantity" class="pm-field !w-16 !px-2 !py-1.5 !text-xs !font-extrabold !text-center" />
+          </div>
+          <div class="ml-auto text-right">
+            <span class="block text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">Line Total</span>
+            <span id="tx-item-sub-${idx}" class="text-sm font-extrabold tabular-nums pm-accent-text whitespace-nowrap">${formatINR(it.price * it.qty)}</span>
+          </div>
         </div>
       </div>`;
     }).join('');
@@ -1151,7 +1173,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const it = txItems[idx];
     if (!it) return;
     const price = Math.max(0, parseFloat(val) || 0);
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
     it.price = price;
+    if (isIn) it.purchaseRate = price;
+    else it.sellingRate = price;
     const subEl = document.getElementById(`tx-item-sub-${idx}`);
     if (subEl) subEl.textContent = formatINR(price * it.qty);
     syncTxAmount();
@@ -1252,26 +1277,26 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return;
     }
     if (kind === 'loading') {
-      statusEl.className = 'flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-50 dark:bg-slate-800/70 text-slate-500 border border-slate-200 dark:border-slate-700';
+      statusEl.className = 'flex items-center gap-2 px-3 py-2 rounded-xl text-[11px] font-semibold bg-slate-50 dark:bg-slate-800/70 text-slate-500 border border-slate-200 dark:border-slate-700';
       statusEl.textContent = 'Checking user...';
       return;
     }
     if (kind === 'error') {
-      statusEl.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800';
+      statusEl.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800';
       statusEl.textContent = text;
       return;
     }
     if (kind === 'registered') {
-      statusEl.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800';
+      statusEl.className = 'flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800';
       statusEl.innerHTML = `
-        <span class="text-xs font-bold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(text)}</span>
-        <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300 shrink-0">Registered</span>`;
+        <span class="text-xs font-extrabold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(text)}</span>
+        <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-600 text-white shrink-0">Registered</span>`;
       return;
     }
-    statusEl.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800';
+    statusEl.className = 'flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800';
     statusEl.innerHTML = `
-      <span class="text-xs font-semibold text-slate-700 dark:text-slate-200 break-words">${escapeHtml(text)}</span>
-      <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300 shrink-0">Not Registered</span>`;
+      <span class="text-xs font-bold text-slate-700 dark:text-slate-200 break-words">${escapeHtml(text)}</span>
+      <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-500 text-white shrink-0">Not Registered</span>`;
   }
   async function lookupUserByEmail(email: string): Promise<{ name: string; email: string; isRegistered: boolean }> {
     const e = String(email || '').trim().toLowerCase();
@@ -1431,6 +1456,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     hideUserSuggestions(mode);
   }
   function onTxPartyEmailInput() {
+    resolvedTxParty = null;
     if (userSuggestionBlurTimers.tx) { clearTimeout(userSuggestionBlurTimers.tx); userSuggestionBlurTimers.tx = null; }
     stripPastedGmailSuffix(document.getElementById('tx-party-email') as HTMLInputElement | null);
     const nameEl = document.getElementById('tx-party') as HTMLInputElement | null;
@@ -1460,6 +1486,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }, 150);
   }
   function clearSelectedTxParty() {
+    resolvedTxParty = null;
     if (userSuggestionBlurTimers.tx) { clearTimeout(userSuggestionBlurTimers.tx); userSuggestionBlurTimers.tx = null; }
     const partyEl = document.getElementById('tx-party') as HTMLInputElement | null;
     const emailEl = document.getElementById('tx-party-email') as HTMLInputElement | null;
@@ -1480,6 +1507,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (emailEl) emailEl.value = localPart;
     if (nameEl) nameEl.value = name;
     if (regEl) regEl.value = isRegistered ? 'true' : 'false';
+    if (isTx) resolvedTxParty = { name, email: String(email).trim().toLowerCase(), isRegistered: Boolean(isRegistered) };
     renderEmailLookupStatus(
       document.getElementById(isTx ? 'tx-party-status' : 'obs-user-status'),
       isRegistered ? 'registered' : 'unregistered',
@@ -1508,18 +1536,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       txDatedPayments = [{ date: (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO(), time: cleanTime((document.getElementById('tx-time') as HTMLInputElement | null)?.value) || nowTimeHHMM(), mode: 'Cash', amount: 0 }];
     }
     const showRemove = txDatedPayments.length > 1;
-    container.className = 'space-y-1.5';
+    container.className = 'space-y-2';
     container.innerHTML = txDatedPayments.map((p, idx) => `
-      <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid ${showRemove ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
-        <div class="flex flex-col gap-1 min-w-0">
-          <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-          <input type="time" value="${escapeHtml(p.time)}" onchange="updateTxPaymentDateRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+      <div class="pm-card !rounded-xl !p-2.5 grid ${showRemove ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
+        <div class="flex flex-col gap-1.5 min-w-0">
+          <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
+          <input type="time" value="${escapeHtml(p.time)}" onchange="updateTxPaymentDateRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="pm-field !px-2 !py-1.5 !text-[11px] min-w-0" />
         </div>
-        <select onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        <select onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="pm-field !px-2 !py-1.5 !text-[11px] !font-extrabold !w-auto">
           ${PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${p.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
         </select>
-        <input type="number" step="0.01" min="0" value="${p.amount > 0 ? p.amount : ''}" oninput="updateTxPaymentDateRow(${idx}, 'amount', this.value)" placeholder="₹0" aria-label="Payment amount" class="w-20 sm:w-24 px-2 py-1.5 text-xs font-bold text-right rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-        ${showRemove ? `<button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
+        <input type="number" step="0.01" min="0" value="${p.amount > 0 ? p.amount : ''}" oninput="updateTxPaymentDateRow(${idx}, 'amount', this.value)" placeholder="₹0" aria-label="Payment amount" class="pm-field !w-20 sm:!w-24 !px-2 !py-1.5 !text-xs !font-extrabold !text-right" />
+        ${showRemove ? `<button type="button" onclick="removeTxPaymentDateRow(${idx})" aria-label="Remove payment" class="w-7 h-7 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none shrink-0 transition cursor-pointer">&times;</button>` : ''}
       </div>`).join('');
   }
   function addTxPaymentDateRow() {
@@ -1604,48 +1632,114 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     syncTxAmount();
   }
 
+  function renderTxStep() {
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    const stepLabels = ['Select user', 'Stock items', 'Payment & details'];
+    const eyebrowEl = document.getElementById('tx-modal-eyebrow');
+    if (eyebrowEl) eyebrowEl.textContent = isIn ? 'Purchase Entry' : 'Sale Entry';
+    const titleEl = document.getElementById('tx-modal-title');
+    if (titleEl) titleEl.textContent = isIn ? 'Add Purchase' : 'Add Sell';
+    const subEl = document.getElementById('tx-modal-subtitle');
+    if (subEl) subEl.textContent = `Step ${txStep} of 3 • ${stepLabels[txStep - 1]}`;
+    for (let i = 1; i <= 3; i++) {
+      document.getElementById(`tx-step-${i}`)?.classList.toggle('hidden', i !== txStep);
+      const pill = document.getElementById(`tx-step-pill-${i}`);
+      if (pill) {
+        pill.setAttribute('data-active', i === txStep ? 'true' : 'false');
+        pill.setAttribute('data-done', i < txStep ? 'true' : 'false');
+      }
+    }
+    const fillEl = document.getElementById('tx-step-fill');
+    if (fillEl) fillEl.style.width = `${(txStep / 3) * 100}%`;
+    const backBtn = document.getElementById('tx-back-btn');
+    const nextBtn = document.getElementById('tx-next-btn');
+    const submitBtn = document.getElementById('tx-submit-btn');
+    if (backBtn) backBtn.classList.toggle('hidden', txStep === 1);
+    if (nextBtn) {
+      nextBtn.classList.toggle('hidden', txStep === 3);
+      const label = txStep === 1 ? 'Next: Items' : 'Next: Payment';
+      nextBtn.innerHTML = `<span>${label}</span><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7" /></svg>`;
+    }
+    if (submitBtn) {
+      submitBtn.classList.toggle('hidden', txStep !== 3);
+    }
+    if (txStep === 3) syncTxAmount();
+  }
+  function renderTxPartyQuick() {
+    const wrap = document.getElementById('tx-party-quick-wrap');
+    const list = document.getElementById('tx-party-quick');
+    if (!wrap || !list) return;
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    const wantedKind = isIn ? 'suppliers' : 'customers';
+    const self = getSelfEmail();
+    const seen = new Set<string>();
+    const picks: Array<{ name: string; email: string; isRegistered: boolean }> = [];
+    const regMap = getRegisteredUserMap();
+    (Array.isArray(state.parties) ? state.parties : [])
+      .filter((p: any) => p?.kind === wantedKind && isValidEmail(p?.email) && !isSelfEmail(p.email))
+      .forEach((p: any) => {
+        const e = String(p.email).trim().toLowerCase();
+        if (seen.has(e)) return;
+        seen.add(e);
+        const hit = regMap.get(e);
+        picks.push({ name: String(p.name || hit?.name || nameFromEmail(e)), email: e, isRegistered: Boolean(hit) });
+      });
+    regMap.forEach((u, email) => {
+      if (picks.length >= 8 || !email || email === self || seen.has(email)) return;
+      seen.add(email);
+      picks.push({ name: u.name, email, isRegistered: true });
+    });
+    const chosen = picks.slice(0, 8);
+    wrap.classList.toggle('hidden', chosen.length === 0);
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    list.innerHTML = chosen.map(u => `
+      <button type="button" onclick="selectUserSuggestion('tx', ${jsArg(u.name)}, ${jsArg(u.email)}, ${u.isRegistered ? 'true' : 'false'})" class="pm-card pm-card-hover !rounded-full !px-3 !py-1.5 inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+        <span class="w-5 h-5 rounded-full ${u.isRegistered ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'} text-[10px] font-extrabold flex items-center justify-center shrink-0">${escapeHtml((u.name || u.email).charAt(0).toUpperCase())}</span>
+        <span class="max-w-[120px] truncate">${escapeHtml(u.name)}</span>
+      </button>`).join('');
+  }
+  async function goTxStep(target: number) {
+    const next = Math.max(1, Math.min(3, Number(target) || 1));
+    if (next > txStep && txStep === 1) {
+      const parsed = parseGmailLocalPart((document.getElementById('tx-party-email') as HTMLInputElement | null)?.value || '');
+      let party = resolvedTxParty;
+      if (!party || !parsed.ok || party.email !== parsed.email) {
+        const res = await resolveUserEmailField({
+          emailInputId: 'tx-party-email',
+          nameInputId: 'tx-party',
+          registeredInputId: 'tx-party-registered',
+          statusId: 'tx-party-status',
+          excludeSelf: true,
+        });
+        if (!res.ok || !res.name || !res.email) {
+          if (res.error) showToast(res.error, 'error');
+          (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus();
+          return;
+        }
+        party = { name: res.name, email: res.email, isRegistered: Boolean(res.isRegistered) };
+        resolvedTxParty = party;
+      }
+    }
+    txStep = next;
+    renderTxStep();
+  }
+  function nextTxStep() { void goTxStep(txStep + 1); }
+  function prevTxStep() { void goTxStep(txStep - 1); }
   function setTxModalType(nextType: 'in' | 'out') {
     const modalType: 'in' | 'out' = (!state.hasBusiness && nextType === 'out') ? 'in' : nextType;
     const typeEl = document.getElementById('tx-type') as HTMLInputElement | null;
     if (typeEl) typeEl.value = modalType;
     const isIn = modalType === 'in';
-    const titleEl = document.getElementById('tx-modal-title');
-    if (titleEl) titleEl.textContent = isIn ? 'Purchase' : 'Sell';
-    const subEl = document.getElementById('tx-modal-subtitle');
-    if (subEl) {
-      subEl.textContent = isIn ? 'Purchase • stock in' : 'Sell • stock out';
-      subEl.className = `text-[11px] ${isIn ? 'text-rose-100' : 'text-emerald-100'} mt-0.5`;
-    }
     const partyLabel = document.getElementById('tx-party-label');
-    if (partyLabel) partyLabel.textContent = isIn ? 'Supplier / Purchased From (Gmail / User)' : 'Customer / Sold To (Gmail / User)';
-    const txHeader = document.getElementById('tx-modal-header');
-    if (txHeader) {
-      txHeader.className = `px-5 py-4 bg-gradient-to-r ${isIn ? 'from-rose-600 to-pink-600' : 'from-emerald-600 to-teal-600'} text-white flex items-center justify-between shrink-0`;
-    }
-    const txSubmit = document.getElementById('tx-submit-btn');
-    if (txSubmit) {
-      txSubmit.textContent = 'Save';
-      txSubmit.className = `flex-1 py-2.5 rounded-xl ${isIn ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed`;
-    }
-    const switcher = document.getElementById('tx-type-switcher');
-    if (switcher) switcher.className = state.hasBusiness ? 'grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800' : 'hidden';
-    const btnIn = document.getElementById('tx-type-btn-in');
-    const btnOut = document.getElementById('tx-type-btn-out');
-    if (btnIn) btnIn.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${isIn ? 'bg-white dark:bg-slate-900 text-rose-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
-    if (btnOut) btnOut.className = `py-2 rounded-xl text-xs font-bold transition cursor-pointer ${!isIn ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`;
-    if (txItems.length > 0) {
-      txItems.forEach((it) => {
-        const prod: ProductRecord | undefined = it.itemId ? state.products.find((x: ProductRecord) => x.id === it.itemId) : undefined;
-        const pRate = Number(it.purchaseRate ?? prod?.purchaseRate ?? prod?.avgPurchaseRate ?? it.price) || 0;
-        const sRate = Number(it.sellingRate ?? prod?.sellingRate ?? prod?.price ?? it.price) || 0;
-        it.price = isIn ? (pRate || sRate) : (sRate || pRate);
-      });
-      renderTxItems();
-      syncTxAmount();
-    }
+    if (partyLabel) partyLabel.textContent = isIn ? 'Supplier / Purchased From' : 'Customer / Sold To';
+    document.getElementById('tx-modal')?.setAttribute('data-tx-mode', modalType);
+    renderTxPartyQuick();
+    renderTxStep();
   }
   function openActiveLedgerModal(forceType?: 'in' | 'out') {
     const modalType: 'in' | 'out' = forceType || (ledgerTab === 'out' ? 'out' : 'in');
+    txStep = 1;
+    resolvedTxParty = null;
     setTxModalType(modalType);
     (document.getElementById('tx-amount') as HTMLInputElement).value = '';
     const txDateEl = document.getElementById('tx-date') as HTMLInputElement;
@@ -1719,21 +1813,32 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const submitBtn = document.getElementById('tx-submit-btn') as HTMLButtonElement | null;
     txSubmitting = true;
     if (submitBtn) submitBtn.disabled = true;
-    let resolved: Awaited<ReturnType<typeof resolveUserEmailField>>;
-    try {
-      resolved = await resolveUserEmailField({
-        emailInputId: 'tx-party-email',
-        nameInputId: 'tx-party',
-        registeredInputId: 'tx-party-registered',
-        statusId: 'tx-party-status',
-        excludeSelf: true,
-      });
-    } finally {
+    let resolved: { ok: boolean; name?: string; email?: string; isRegistered?: boolean; error?: string };
+    const parsedParty = parseGmailLocalPart((document.getElementById('tx-party-email') as HTMLInputElement | null)?.value || '');
+    if (resolvedTxParty && parsedParty.ok && resolvedTxParty.email === parsedParty.email) {
+      resolved = { ok: true, ...resolvedTxParty };
       txSubmitting = false;
-      if (submitBtn) submitBtn.disabled = false;
+    } else {
+      try {
+        resolved = await resolveUserEmailField({
+          emailInputId: 'tx-party-email',
+          nameInputId: 'tx-party',
+          registeredInputId: 'tx-party-registered',
+          statusId: 'tx-party-status',
+          excludeSelf: true,
+        });
+      } finally {
+        txSubmitting = false;
+        if (submitBtn) submitBtn.disabled = false;
+      }
+      if (resolved.ok && resolved.name && resolved.email) {
+        resolvedTxParty = { name: resolved.name, email: resolved.email, isRegistered: Boolean(resolved.isRegistered) };
+      }
     }
     if (!resolved.ok || !resolved.name || !resolved.email) {
       if (resolved.error) showToast(resolved.error, 'error');
+      txStep = 1;
+      renderTxStep();
       (document.getElementById('tx-party-email') as HTMLInputElement | null)?.focus();
       return;
     }
@@ -1890,6 +1995,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txModes = ['Cash'];
     txModeAmounts = {};
     txDatedPayments = [];
+    resolvedTxParty = null;
+    txStep = 1;
     saveState(); closeModal('tx-modal'); renderAll();
     const parts: string[] = ['Entry saved'];
     if (creditAmount > 0.009) parts.push(`${formatINR(creditAmount)} auto-credit`);
@@ -2323,8 +2430,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (hidden) hidden.value = next;
     const localBtn = document.getElementById('ip-src-local');
     const compBtn = document.getElementById('ip-src-company');
-    if (localBtn) localBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'local' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
-    if (compBtn) compBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'company' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    if (localBtn) localBtn.setAttribute('data-active', next === 'local' ? 'true' : 'false');
+    if (compBtn) compBtn.setAttribute('data-active', next === 'company' ? 'true' : 'false');
     const mfgWrap = document.getElementById('ip-new-mfg-wrap');
     const mfgInput = document.getElementById('ip-new-manufacturer') as HTMLInputElement | null;
     if (mfgWrap) mfgWrap.classList.toggle('hidden', next !== 'company');
@@ -2348,8 +2455,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (hidden) hidden.value = next;
     const looseBtn = document.getElementById('ip-pkg-loose');
     const pkgBtn = document.getElementById('ip-pkg-packaged');
-    if (looseBtn) looseBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'loose' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
-    if (pkgBtn) pkgBtn.className = `py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${next === 'packaged' ? 'bg-emerald-600 text-white' : 'text-slate-500'}`;
+    if (looseBtn) looseBtn.setAttribute('data-active', next === 'loose' ? 'true' : 'false');
+    if (pkgBtn) pkgBtn.setAttribute('data-active', next === 'packaged' ? 'true' : 'false');
     document.getElementById('ip-new-packsize-wrap')?.classList.toggle('hidden', next !== 'packaged');
     document.getElementById('ip-new-packunit-wrap')?.classList.toggle('hidden', next !== 'packaged');
     syncPickerUnitLabels();
@@ -2465,7 +2572,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function renderItemPicker() {
     const cats = ['All', ...state.categories];
     const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
-    document.getElementById('item-picker-cats').innerHTML = cats.map(c => `<button type="button" onclick="setItemPickerCategory(${jsArg(c)})" class="px-3 py-1 rounded-full text-[11px] font-bold shrink-0 transition cursor-pointer ${itemPickerCategory === c ? 'bg-emerald-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">${escapeHtml(c)}</button>`).join('');
+    document.getElementById('item-picker-cats').innerHTML = cats.map(c => `<button type="button" onclick="setItemPickerCategory(${jsArg(c)})" data-active="${itemPickerCategory === c ? 'true' : 'false'}" class="pm-chip shrink-0">${escapeHtml(c)}</button>`).join('');
     const rawQ = String((document.getElementById('item-picker-search') as HTMLInputElement).value || '').trim();
     const q = rawQ.toLowerCase();
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
@@ -2475,10 +2582,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       .filter(p => !q || `${p.name} ${p.manufacturer || ''} ${p.sku || ''} ${p.barcode || ''} ${formatPackSummary(p)}`.toLowerCase().includes(q));
     const exactExists = q && state.products.some((p: any) => String(p?.name || '').trim().toLowerCase() === q);
     const addNewBtn = rawQ && !exactExists
-      ? `<button type="button" onclick="openNewItemInPicker(${jsArg(rawQ)})" class="w-full p-3 rounded-2xl border border-dashed border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 text-left flex items-center justify-between gap-2 transition cursor-pointer">
-           <span class="min-w-0">
-             <span class="block text-sm font-bold text-emerald-700 dark:text-emerald-300 break-words">+ Add &ldquo;${escapeHtml(rawQ)}&rdquo; as new item</span>
-             <span class="block text-[10px] text-emerald-600/80 dark:text-emerald-400/80">Set loose/packaged, company/local, pack size &amp; rates</span>
+      ? `<button type="button" onclick="openNewItemInPicker(${jsArg(rawQ)})" class="pm-soft-card pm-card-hover !border-dashed !border-2 w-full p-3.5 text-left flex items-center justify-between gap-3 cursor-pointer">
+           <span class="flex items-center gap-3 min-w-0">
+             <span class="w-10 h-10 rounded-2xl pm-primary flex items-center justify-center shrink-0 text-lg leading-none">+</span>
+             <span class="min-w-0">
+               <span class="block text-sm font-extrabold text-emerald-700 dark:text-emerald-300 break-words">Add &ldquo;${escapeHtml(rawQ)}&rdquo;</span>
+               <span class="block text-[10px] font-medium text-emerald-700/75 dark:text-emerald-400/80">Set type, pack size &amp; rates</span>
+             </span>
            </span>
            <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-600 text-white shrink-0">NEW</span>
          </button>`
@@ -2489,18 +2599,27 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         const displayRate = isIn ? (p.purchaseRate || p.avgPurchaseRate || p.sellingRate) : p.sellingRate;
         const srcBadge = p.sourceType === 'company' ? p.manufacturer : 'Local';
         return `
-            <button type="button" onclick="selectPickerItem(${jsArg(p.id)})" class="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-left flex items-center justify-between gap-2 transition cursor-pointer">
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <p class="text-sm font-bold break-words">${escapeHtml(p.name)}</p>
-                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(formatPackSummary(p))}</span>
-                  <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcBadge)}</span>
+            <button type="button" onclick="selectPickerItem(${jsArg(p.id)})" class="pm-card pm-card-hover w-full p-3.5 text-left flex items-center justify-between gap-3 cursor-pointer">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-10 h-10 rounded-2xl pm-soft-card flex items-center justify-center text-sm font-extrabold pm-accent-text shrink-0">${escapeHtml(String(p.name || '?').charAt(0).toUpperCase())}</span>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <p class="text-sm font-extrabold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(p.name)}</p>
+                    <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(formatPackSummary(p))}</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${p.sourceType === 'company' ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300' : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'}">${escapeHtml(srcBadge)}</span>
+                  </div>
+                  <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">${escapeHtml(p.sku)} • ${escapeHtml(p.category)} • <b>${p.qty}</b> ${escapeHtml(p.unit)} in stock</p>
                 </div>
-                <p class="text-[10px] text-slate-500 mt-0.5">${escapeHtml(p.sku)} • ${escapeHtml(p.category)} • Stock: ${p.qty} ${escapeHtml(p.unit)} • P: ${formatINR(p.purchaseRate || p.avgPurchaseRate)} / S: ${formatINR(p.sellingRate)}</p>
               </div>
-              <span class="text-xs font-extrabold ${isIn ? 'text-emerald-600' : 'text-indigo-600'} shrink-0">${formatINR(displayRate)}</span>
+              <span class="px-2.5 py-1 rounded-xl pm-soft-card text-xs font-extrabold tabular-nums pm-accent-text shrink-0">${formatINR(displayRate)}</span>
             </button>`;
-      }).join('') : (addNewBtn ? '' : `<p class="text-center text-xs text-slate-400 py-6">No matching items. Tap <b>+ New Item</b> above to add one.</p>`));
+      }).join('') : (addNewBtn ? '' : `<div class="py-10 text-center">
+             <span class="mx-auto w-12 h-12 rounded-2xl pm-soft-card flex items-center justify-center mb-3">
+               <svg class="w-6 h-6 pm-accent-text" fill="none" stroke="currentColor" stroke-width="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+             </span>
+             <p class="text-sm font-extrabold text-slate-700 dark:text-slate-200">No matching items</p>
+             <p class="text-[11px] text-slate-400 mt-1">Search another name or tap <b>New Item</b> to add one.</p>
+           </div>`));
   }
   function selectPickerItem(id) {
     const p: ProductRecord | undefined = state.products.find(x => x.id === id);
@@ -4991,7 +5110,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, openActiveLedgerModal, setTxModalType, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
