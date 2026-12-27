@@ -31,15 +31,19 @@ export default function TxEntryModal() {
                   Sell
                 </button>
               </div>
+              <div>
+                <label htmlFor="tx-amount" className="block text-xs font-semibold text-slate-500 mb-1">Amount (₹) <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">• Auto</span></label>
+                <input id="tx-amount" type="number" step="0.01" min="0" readOnly disabled placeholder="0.00" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 cursor-not-allowed focus:outline-none" />
+                <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-1">Add item(s) or payment(s) to calculate</p>
+              </div>
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="tx-amount" className="block text-xs font-semibold text-slate-500 mb-1">Amount (₹) <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">• Auto</span></label>
-                  <input id="tx-amount" type="number" step="0.01" min="0" readOnly disabled placeholder="0.00" className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 cursor-not-allowed focus:outline-none" />
-                  <p id="tx-amount-hint" className="block text-[10px] font-semibold text-slate-400 mt-1">Add item(s) or payment(s) to calculate</p>
-                </div>
                 <div>
                   <label htmlFor="tx-date" className="block text-xs font-semibold text-slate-500 mb-1">Date</label>
                   <input id="tx-date" type="date" required className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                </div>
+                <div>
+                  <label htmlFor="tx-time" className="block text-xs font-semibold text-slate-500 mb-1">Time</label>
+                  <input id="tx-time" type="time" required className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
               </div>
               <div className="space-y-1.5">

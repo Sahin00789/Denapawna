@@ -571,7 +571,7 @@ export default function AnalyticsPage() {
   const exportTxListCsv = (txs: any[], tag: string) => {
     downloadCsv(
       `denapawna-transactions-${tag}.csv`,
-      ['Date', 'Type', 'Party', 'Email', 'Items', 'Subtotal', 'Discount', 'Amount', 'Paid', 'Pending Due', 'Modes', 'Notes'],
+      ['Date', 'Time', 'Type', 'Party', 'Email', 'Items', 'Subtotal', 'Discount', 'Amount', 'Paid', 'Pending Due', 'Modes', 'Notes'],
       txs.map((t: any) => {
         const typeLabel = t.isDueSettlement
           ? (ledgerSign(t) > 0 ? 'Due Collected' : 'Due Paid')
@@ -579,6 +579,7 @@ export default function AnalyticsPage() {
         const itemsStr = Array.isArray(t.items) ? t.items.map((i: any) => `${i.itemName} (${i.qty})`).join('; ') : '';
         return [
           t.date || '',
+          t.time || '',
           typeLabel,
           t.party || '',
           t.partyEmail || '',

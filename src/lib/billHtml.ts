@@ -1,4 +1,4 @@
-import { amountInWordsINR, escapeHtml, formatBillDate, formatBillDateRange, formatINR, getInvoiceNumber, isMultiBill, type BillSnapshot } from './bills';
+import { amountInWordsINR, escapeHtml, formatBillDateRange, formatBillDateTime, formatINR, getInvoiceNumber, isMultiBill, type BillSnapshot } from './bills';
 
 export interface BillSheetOptions {
   verifyCode?: string;
@@ -43,6 +43,7 @@ function buildPaymentsSectionHtml(
   const rawPayments = Array.isArray(bill.payments)
     ? bill.payments.filter((p) => Number(p.amount) > 0).map((p) => ({
         date: String(p.date || bill.date || ''),
+        time: String(p.time || ''),
         mode: String(p.mode || bill.mode || 'Cash'),
         amount: Number(p.amount || 0),
       }))
@@ -51,6 +52,7 @@ function buildPaymentsSectionHtml(
     ? rawPayments
     : [{
         date: String(bill.date || ''),
+        time: String(bill.time || ''),
         mode: String(bill.mode || 'Cash'),
         amount: grandTotal,
       }];
@@ -73,7 +75,7 @@ function buildPaymentsSectionHtml(
     const isCredit = isCreditMode(p.mode);
     return `
     <tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800">
-      <td class="py-1.5 pl-3 pr-2 text-slate-600 dark:text-slate-300 whitespace-nowrap font-medium">${p.date ? escapeHtml(formatBillDate(p.date)) : '—'}</td>
+      <td class="py-1.5 pl-3 pr-2 text-slate-600 dark:text-slate-300 whitespace-nowrap font-medium">${p.date ? escapeHtml(formatBillDateTime(p.date, p.time)) : '—'}</td>
       <td class="py-1.5 px-2 font-bold ${isCredit ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-100'}">${escapeHtml(p.mode)}${isCredit ? ' <span class="text-[9px] font-semibold uppercase opacity-80">(Due)</span>' : ''}</td>
       <td class="py-1.5 pl-2 pr-3 text-right font-extrabold ${isCredit ? 'text-amber-700 dark:text-amber-400' : 'text-slate-900 dark:text-white'} whitespace-nowrap">${formatINR(p.amount)}</td>
     </tr>`;
@@ -128,7 +130,7 @@ function buildItemsTableHtml(
         ? `<p class="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5 leading-snug">${escapeHtml(ln.notes)}</p>`
         : '';
       return `<tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800 align-top">
-        <td class="py-2 pl-3 pr-2 whitespace-nowrap font-semibold text-slate-600 dark:text-slate-300">${escapeHtml(formatBillDate(ln.date))}</td>
+        <td class="py-2 pl-3 pr-2 whitespace-nowrap font-semibold text-slate-600 dark:text-slate-300">${escapeHtml(formatBillDateTime(ln.date, ln.time))}</td>
         <td class="py-2 pr-2 min-w-0">
           <span class="font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(detailTitle)}</span>
           ${itemsSub}
@@ -214,7 +216,7 @@ function renderStandardBillSheetHtml(bill: BillSnapshot, isIn: boolean): string 
   const { subtotal, grandTotal, taxHtml, hasTax } = getBillTotals(bill);
   const invNo = getInvoiceNumber(bill);
   const hasDateRange = multi && bill.dateFrom && bill.dateTo && bill.dateFrom !== bill.dateTo;
-  const formattedDate = multi ? formatBillDateRange(bill) : formatBillDate(bill.date);
+  const formattedDate = multi ? formatBillDateRange(bill) : formatBillDateTime(bill.date, bill.time);
   const wordsText = buildAmountWords(grandTotal);
   const discAmt = Number(bill.discount?.amount || 0);
   const rawSubtotal = bill.subtotal !== undefined && Number(bill.subtotal) > 0 ? Number(bill.subtotal) : (subtotal + discAmt);
@@ -369,7 +371,7 @@ function renderStatementBillSheetHtml(bill: BillSnapshot): string {
       ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">${ln.items.map((it) => `${escapeHtml(it.itemName)} × ${Number(it.qty || 0)}`).join(' • ')}</p>`
       : '';
     return `<tr class="${idx % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''} border-t border-slate-100 dark:border-slate-800 align-top">
-      <td class="py-2 pl-3 pr-2 whitespace-nowrap font-semibold text-slate-600 dark:text-slate-300">${escapeHtml(formatBillDate(ln.date))}</td>
+      <td class="py-2 pl-3 pr-2 whitespace-nowrap font-semibold text-slate-600 dark:text-slate-300">${escapeHtml(formatBillDateTime(ln.date, ln.time))}</td>
       <td class="py-2 pr-2 min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="px-1.5 py-0.5 rounded text-[8px] font-extrabold uppercase tracking-wider shrink-0 ${lnIn ? 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800' : 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'}">${lnIn ? 'PURCHASE' : 'SELL'}</span>

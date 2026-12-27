@@ -3,7 +3,7 @@ import { useKhataStore } from '../../../store/useKhataStore';
 import { isSupabaseConfigured, isCloudTableMissing, isProfilesTableMissing, saveKhataStateToCloud, fetchKhataStateFromCloud, subscribeKhataStateRealtime, syncStoreListingsToCloud, syncPublicBillsToCloud, syncObserversToCloud, fetchSharedKhatasFromCloud, resetSupabaseSyncCaches, fetchRegisteredUsers, findRegisteredUserByEmail, fetchApprovalsFromCloud, subscribeApprovalsRealtime, supabase } from '../../../lib/supabase';
 import { queryClient } from '../../../lib/queryClient';
 import { queryKeys } from '../../../lib/queryKeys';
-import { createMultiBillRecord, ensureBillRecord, escapeHtml, formatINR, formatBillDate, formatBillDateRange, getBillId, getBillUrl, getInvoiceNumber, verifyBillSnapshot, type BillSnapshot } from '../../../lib/bills';
+import { createMultiBillRecord, dateTimeKey, ensureBillRecord, escapeHtml, formatINR, formatBillDate, formatBillDateRange, formatBillDateTime, getBillId, getBillUrl, getInvoiceNumber, nowTimeHHMM, verifyBillSnapshot, type BillSnapshot } from '../../../lib/bills';
 import { getBillTotals, renderBillSheetHtml } from '../../../lib/billHtml';
 import { mountBillQr } from '../../../lib/billQr';
 import { getUserQrUrl, mountUserQr, parseUserQrValue, USER_QR_OPEN_EVENT, USER_QR_SCANNED_EVENT } from '../../../lib/userQr';
@@ -74,9 +74,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   const DUE_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'];
   let txModes: string[] = ['Cash'];
   let txModeAmounts: Record<string, number> = {};
-  let txDatedPayments: Array<{ date: string; mode: string; amount: number }> = [];
+  let txDatedPayments: Array<{ date: string; time: string; mode: string; amount: number }> = [];
   let dueMode = 'Cash';
-  let duePaymentRows: Array<{ date: string; mode: string; amount: number }> = [];
+  let duePaymentRows: Array<{ date: string; time: string; mode: string; amount: number }> = [];
   let registeredProfiles: Array<{ name: string; email: string; id?: string }> = [];
   let cloudSaveTimer: number | null = null;
   let localDirty = false;
@@ -103,6 +103,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
+  const cleanTime = (val?: unknown): string => (/^\d{1,2}:\d{2}$/.test(String(val || '').trim()) ? String(val).trim().padStart(5, '0') : '');
+  const getTxTime = (tx: any): string => cleanTime(tx?.time);
+  const formatEntryDateTime = (date?: string, time?: string) => `${String(date || '—')}${cleanTime(time) ? ` ${cleanTime(time)}` : ''}`;
   const isLowStockProduct = (p: any) => Number(p?.qty || 0) <= Number(p?.reorderLevel ?? 5);
 
   function emptyState() {
@@ -937,8 +940,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     // Compute chronological running balance across all transactions (newest entries sit at lower indices).
     const indexed = state.transactions.map((tx, idx) => ({ tx, idx }));
     indexed.sort((a, b) => {
-      const da = String(a.tx.date || '');
-      const db = String(b.tx.date || '');
+      const da = dateTimeKey(a.tx.date, a.tx.time);
+      const db = dateTimeKey(b.tx.date, b.tx.time);
       if (da !== db) return da.localeCompare(db);
       return b.idx - a.idx;
     });
@@ -987,7 +990,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isPlus ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-xs sm:text-sm font-bold break-words leading-tight">${escapeHtml(t.party)}</p>
             </div>
-            <p class="text-[10px] sm:text-[11px] text-slate-500 break-words leading-snug mt-0.5">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+            <p class="text-[10px] sm:text-[11px] text-slate-500 break-words leading-snug mt-0.5">${escapeHtml(formatEntryDateTime(t.date, t.time))} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div class="text-right">
@@ -1502,13 +1505,16 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const container = document.getElementById('tx-dated-payments');
     if (!container) return;
     if (!txDatedPayments.length) {
-      txDatedPayments = [{ date: (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO(), mode: 'Cash', amount: 0 }];
+      txDatedPayments = [{ date: (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO(), time: cleanTime((document.getElementById('tx-time') as HTMLInputElement | null)?.value) || nowTimeHHMM(), mode: 'Cash', amount: 0 }];
     }
     const showRemove = txDatedPayments.length > 1;
     container.className = 'space-y-1.5';
     container.innerHTML = txDatedPayments.map((p, idx) => `
       <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid ${showRemove ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
-        <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <div class="flex flex-col gap-1 min-w-0">
+          <input type="date" value="${escapeHtml(p.date)}" onchange="updateTxPaymentDateRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <input type="time" value="${escapeHtml(p.time)}" onchange="updateTxPaymentDateRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
         <select onchange="updateTxPaymentDateRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
           ${PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${p.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
         </select>
@@ -1518,11 +1524,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
   function addTxPaymentDateRow() {
     const defaultDate = (document.getElementById('tx-date') as HTMLInputElement | null)?.value || todayISO();
+    const defaultTime = cleanTime((document.getElementById('tx-time') as HTMLInputElement | null)?.value) || nowTimeHHMM();
     const defaultMode = txDatedPayments[txDatedPayments.length - 1]?.mode || 'Cash';
     const itemsTotal = getTxItemsTotal();
     const netTarget = itemsTotal > 0 ? Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100) : 0;
     const rem = itemsTotal > 0 ? Math.max(0, Math.round((netTarget - getTxDatedPaymentsTotal()) * 100) / 100) : 0;
-    txDatedPayments.push({ date: defaultDate, mode: defaultMode, amount: rem });
+    txDatedPayments.push({ date: defaultDate, time: defaultTime, mode: defaultMode, amount: rem });
     renderTxDatedPayments();
     syncTxAmount();
   }
@@ -1531,15 +1538,16 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const netTarget = Math.max(0, Math.round((itemsTotal - getTxDiscount(itemsTotal).amount) * 100) / 100);
     const rem = Math.max(0, Math.round((netTarget - getTxDatedPaymentsTotal()) * 100) / 100);
     if (rem <= 0) return;
-    txDatedPayments.push({ date: todayISO(), mode: txDatedPayments[txDatedPayments.length - 1]?.mode || 'Cash', amount: rem });
+    txDatedPayments.push({ date: todayISO(), time: nowTimeHHMM(), mode: txDatedPayments[txDatedPayments.length - 1]?.mode || 'Cash', amount: rem });
     renderTxDatedPayments();
     syncTxAmount();
   }
-  function updateTxPaymentDateRow(idx: number, field: 'date' | 'mode' | 'amount', val: string) {
+  function updateTxPaymentDateRow(idx: number, field: 'date' | 'time' | 'mode' | 'amount', val: string) {
     const row = txDatedPayments[idx];
     if (!row) return;
     if (field === 'amount') row.amount = Math.max(0, parseFloat(val) || 0);
     else if (field === 'date') row.date = val;
+    else if (field === 'time') row.time = cleanTime(val) || nowTimeHHMM();
     else row.mode = PAYMENT_MODE_OPTIONS.includes(val) ? val : 'Cash';
     syncTxAmount();
   }
@@ -1643,6 +1651,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const txDateEl = document.getElementById('tx-date') as HTMLInputElement;
     txDateEl.max = todayISO();
     txDateEl.value = selectedLedgerDate || todayISO();
+    const txTimeEl = document.getElementById('tx-time') as HTMLInputElement | null;
+    if (txTimeEl) txTimeEl.value = nowTimeHHMM();
     (document.getElementById('tx-notes') as HTMLInputElement).value = '';
     const discValEl = document.getElementById('tx-discount-value') as HTMLInputElement | null;
     if (discValEl) discValEl.value = '';
@@ -1652,7 +1662,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     txItems = [];
     txModes = ['Cash'];
     txModeAmounts = {};
-    txDatedPayments = [{ date: selectedLedgerDate || todayISO(), mode: 'Cash', amount: 0 }];
+    txDatedPayments = [{ date: selectedLedgerDate || todayISO(), time: nowTimeHHMM(), mode: 'Cash', amount: 0 }];
     renderTxItems();
     renderTxDatedPayments();
     syncTxAmount();
@@ -1672,7 +1682,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const itemsTotal = validItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
     const datedMode = txDatedPayments.length > 0;
     const datedValid = datedMode
-      ? txDatedPayments.filter(p => Number(p.amount) > 0 && p.date).sort((a, b) => a.date.localeCompare(b.date))
+      ? txDatedPayments.filter(p => Number(p.amount) > 0 && p.date).sort((a, b) => dateTimeKey(a.date, a.time).localeCompare(dateTimeKey(b.date, b.time)))
       : [];
     if (datedMode && itemsTotal <= 0 && datedValid.length === 0) {
       showToast('Add stock item(s) or enter a payment amount (> 0)', 'error');
@@ -1704,6 +1714,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return;
     }
     const date = (document.getElementById('tx-date') as HTMLInputElement).value || todayISO();
+    const time = cleanTime((document.getElementById('tx-time') as HTMLInputElement | null)?.value) || nowTimeHHMM();
     hideUserSuggestions('tx');
     const submitBtn = document.getElementById('tx-submit-btn') as HTMLButtonElement | null;
     txSubmitting = true;
@@ -1736,14 +1747,14 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       .map(m => ({ mode: m, amount: Number(txModeAmounts[m]) || 0 }))
       .filter(p => p.amount > 0);
     const paidPayments = datedMode
-      ? datedValid.map(p => ({ mode: p.mode, amount: Math.round(Number(p.amount) * 100) / 100, date: p.date }))
+      ? datedValid.map(p => ({ mode: p.mode, amount: Math.round(Number(p.amount) * 100) / 100, date: p.date, time: cleanTime(p.time) || time }))
       : ((selectedModes.length === 1 || splitsTotal <= 0)
           ? [{ mode: selectedModes[0], amount }]
           : splitPayments);
     const paidAmount = Math.round(paidPayments.reduce((s, p) => s + Number(p.amount || 0), 0) * 100) / 100;
     const creditAmount = itemsTotal > 0 ? Math.max(0, Math.round((amount - paidAmount) * 100) / 100) : 0;
     const payments = creditAmount > 0.009
-      ? [...paidPayments, { mode: 'Credit', amount: creditAmount, date }]
+      ? [...paidPayments, datedMode ? { mode: 'Credit', amount: creditAmount, date, time } : { mode: 'Credit', amount: creditAmount }]
       : paidPayments;
     const modes = Array.from(new Set(payments.map(p => p.mode)));
     const mode = modes.join(', ');
@@ -1857,6 +1868,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       creditAmount,
       ...(disc.amount > 0 ? { discount: { type: disc.type, value: disc.value, amount: disc.amount } } : {}),
       date,
+      time,
       party,
       partyEmail,
       itemId: first ? first.itemId : '',
@@ -1899,20 +1911,21 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     document.getElementById('txd-amount').textContent = formatINR(t.amount);
     const txdDate = document.getElementById('txd-date');
-    if (txdDate) txdDate.textContent = t.date;
+    if (txdDate) txdDate.textContent = formatEntryDateTime(t.date, t.time);
     document.getElementById('txd-mode').textContent = formatTxModes(t);
     const paymentsEl = document.getElementById('txd-payments-list');
     if (paymentsEl) {
       const rawPays = Array.isArray(t.payments)
         ? t.payments.filter((p: any) => Number(p?.amount) > 0).map((p: any) => ({
             date: String(p?.date || t.date || ''),
+            time: cleanTime(p?.time) || getTxTime(t),
             mode: String(p?.mode || t.mode || 'Cash'),
             amount: Number(p?.amount || 0),
           }))
         : [];
       const pays = rawPays.length > 0
         ? rawPays
-        : [{ date: String(t.date || ''), mode: String(t.mode || 'Cash'), amount: Number(t.amount || 0) }];
+        : [{ date: String(t.date || ''), time: getTxTime(t), mode: String(t.mode || 'Cash'), amount: Number(t.amount || 0) }];
       paymentsEl.innerHTML = `<table class="w-full text-[11px]">
         <thead><tr class="text-[9px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200/60 dark:border-slate-700/60">
           <th class="py-1 pl-2.5 pr-2 text-left">Date</th>
@@ -1920,7 +1933,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           <th class="py-1 pl-2 pr-2.5 text-right">Amount</th>
         </tr></thead>
         <tbody>${pays.map((p: any) => `<tr class="border-t border-slate-100 dark:border-slate-800">
-          <td class="py-1.5 pl-2.5 pr-2 whitespace-nowrap text-slate-600 dark:text-slate-300 font-medium">${p.date ? escapeHtml(formatBillDate(p.date)) : '—'}</td>
+          <td class="py-1.5 pl-2.5 pr-2 whitespace-nowrap text-slate-600 dark:text-slate-300 font-medium">${p.date ? escapeHtml(formatBillDateTime(p.date, p.time)) : '—'}</td>
           <td class="py-1.5 px-2 font-bold text-slate-800 dark:text-slate-100">${escapeHtml(p.mode)}</td>
           <td class="py-1.5 pl-2 pr-2.5 text-right font-extrabold text-slate-900 dark:text-white whitespace-nowrap">${formatINR(p.amount)}</td>
         </tr>`).join('')}</tbody>
@@ -1967,11 +1980,13 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       txDatedPayments = rawPays.length > 0
         ? rawPays.map((p: any) => ({
             date: copyDate,
+            time: cleanTime(p?.time) || nowTimeHHMM(),
             mode: PAYMENT_MODE_OPTIONS.includes(String(p.mode)) ? String(p.mode) : 'Cash',
             amount: Math.round(Number(p.amount) * 100) / 100,
           }))
         : [{
             date: copyDate,
+            time: nowTimeHHMM(),
             mode: PAYMENT_MODE_OPTIONS.includes(String(t.mode)) ? String(t.mode) : 'Cash',
             amount: Math.round(Number(t.amount) * 100) / 100,
           }];
@@ -2150,7 +2165,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                 <span class="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold shrink-0 ${isPlus ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'}">${t.isDueSettlement ? (isPlus ? 'COLLECTED' : 'PAID') : (isIn ? 'PURCHASE' : 'SELL')}</span>
                 <span class="text-xs font-bold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(title)}</span>
               </span>
-              <span class="block text-[10px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(formatBillDate(t.date))} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}</span>
+              <span class="block text-[10px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(formatBillDateTime(t.date, t.time))} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}</span>
             </span>
             <span class="text-xs font-extrabold whitespace-nowrap shrink-0 ${isPlus ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</span>
           </label>`;
@@ -3936,7 +3951,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
               ${t.isDueSettlement ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">${isPlus ? 'COLLECTED' : 'PAID'}</span>` : ''}
               <p class="text-sm font-bold break-words">${escapeHtml(t.party)}</p>
             </div>
-            <p class="text-[11px] text-slate-500 break-words">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
+            <p class="text-[11px] text-slate-500 break-words">${escapeHtml(formatEntryDateTime(t.date, t.time))} • ${escapeHtml(formatTxModes(t))}${part ? ` • ${escapeHtml(part)}` : ''}</p>
           </div>
           <div class="text-right shrink-0">
             <p class="whitespace-nowrap text-sm font-extrabold ${isPlus ? 'text-emerald-600' : 'text-rose-600'}">${isPlus ? '+' : '-'}${formatINR(t.amount)}</p>
@@ -4049,8 +4064,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const indexed = txs.map((tx: any, idx: number) => ({ tx, idx }))
       .filter(({ tx }) => !tx?.isDueSettlement && tx?.type === dueType && resolvePartyKey(tx) === key);
     indexed.sort((a, b) => {
-      const da = String(a.tx.date || '');
-      const db = String(b.tx.date || '');
+      const da = dateTimeKey(a.tx.date, a.tx.time);
+      const db = dateTimeKey(b.tx.date, b.tx.time);
       if (da !== db) return da.localeCompare(db);
       return b.idx - a.idx;
     });
@@ -4082,7 +4097,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!wrap) return;
     wrap.innerHTML = duePaymentRows.map((row, idx) => `
       <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid ${duePaymentRows.length > 1 ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'} gap-1.5 items-center">
-        <input type="date" value="${escapeHtml(row.date)}" onchange="updateDuePaymentRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <div class="flex flex-col gap-1 min-w-0">
+          <input type="date" value="${escapeHtml(row.date)}" onchange="updateDuePaymentRow(${idx}, 'date', this.value)" aria-label="Payment date" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <input type="time" value="${escapeHtml(row.time)}" onchange="updateDuePaymentRow(${idx}, 'time', this.value)" aria-label="Payment time" required class="min-w-0 px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
         <select onchange="updateDuePaymentRow(${idx}, 'mode', this.value)" aria-label="Payment mode" class="px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
           ${DUE_PAYMENT_MODE_OPTIONS.map(m => `<option value="${escapeHtml(m)}" ${row.mode === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
         </select>
@@ -4095,15 +4113,16 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
     const pendingTotal = getPendingDues(kind, key).reduce((s, d) => s + d.remaining, 0);
     const rem = Math.max(0, Math.round((pendingTotal - getDuePaymentsTotal()) * 100) / 100);
-    duePaymentRows.push({ date: todayISO(), mode: dueMode || 'Cash', amount: rem });
+    duePaymentRows.push({ date: todayISO(), time: nowTimeHHMM(), mode: dueMode || 'Cash', amount: rem });
     renderDuePaymentRows();
     updateDuePreview();
   }
-  function updateDuePaymentRow(idx: number, field: 'date' | 'mode' | 'amount', val: string) {
+  function updateDuePaymentRow(idx: number, field: 'date' | 'time' | 'mode' | 'amount', val: string) {
     const row = duePaymentRows[idx];
     if (!row) return;
     if (field === 'amount') row.amount = Math.max(0, parseFloat(val) || 0);
     else if (field === 'date') row.date = val;
+    else if (field === 'time') row.time = cleanTime(val) || nowTimeHHMM();
     else { row.mode = DUE_PAYMENT_MODE_OPTIONS.includes(val) ? val : 'Cash'; dueMode = row.mode; }
     updateDuePreview();
   }
@@ -4118,7 +4137,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const key = (document.getElementById('due-key') as HTMLInputElement | null)?.value || '';
     const pendingTotal = Math.round(getPendingDues(kind, key).reduce((s, d) => s + d.remaining, 0) * 100) / 100;
     if (pendingTotal > 0) {
-      duePaymentRows = [{ date: duePaymentRows[0]?.date || todayISO(), mode: duePaymentRows[0]?.mode || 'Cash', amount: pendingTotal }];
+      duePaymentRows = [{ date: duePaymentRows[0]?.date || todayISO(), time: duePaymentRows[0]?.time || nowTimeHHMM(), mode: duePaymentRows[0]?.mode || 'Cash', amount: pendingTotal }];
       renderDuePaymentRows();
       updateDuePreview();
     }
@@ -4139,7 +4158,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     set('due-total', String(pendingTotal));
     set('due-notes', '');
     dueMode = 'Cash';
-    duePaymentRows = [{ date: todayISO(), mode: 'Cash', amount: pendingTotal }];
+    duePaymentRows = [{ date: todayISO(), time: nowTimeHHMM(), mode: 'Cash', amount: pendingTotal }];
     const titleEl = document.getElementById('due-modal-title');
     if (titleEl) titleEl.textContent = isCollect ? 'Collect Due' : 'Pay Due';
     const subtitleEl = document.getElementById('due-modal-subtitle');
@@ -4233,8 +4252,8 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (pendingTotal <= 0.004) { showToast('No pending dues to clear', 'error'); closeModal('due-modal'); return; }
     const validRows = duePaymentRows
       .filter(r => Number(r.amount) > 0 && r.date)
-      .map(r => ({ date: r.date, mode: DUE_PAYMENT_MODE_OPTIONS.includes(r.mode) ? r.mode : 'Cash', amount: Math.round(Number(r.amount) * 100) / 100 }))
-      .sort((a, b) => a.date.localeCompare(b.date));
+      .map(r => ({ date: r.date, time: cleanTime(r.time) || nowTimeHHMM(), mode: DUE_PAYMENT_MODE_OPTIONS.includes(r.mode) ? r.mode : 'Cash', amount: Math.round(Number(r.amount) * 100) / 100 }))
+      .sort((a, b) => dateTimeKey(a.date, a.time).localeCompare(dateTimeKey(b.date, b.time)));
     if (!validRows.length) { showToast('Enter at least one valid payment date and amount', 'error'); return; }
     const totalEntered = Math.round(validRows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
     if (totalEntered > pendingTotal + 0.004) { showToast(`Total payments exceed pending dues (${formatINR(pendingTotal)})`, 'error'); return; }
@@ -4258,11 +4277,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         type: isCollect ? 'in' : 'out',
         amount: total,
         date: row.date,
+        time: row.time,
         party: partyName,
         partyEmail,
         mode: row.mode,
         modes: [row.mode],
-        payments: [{ mode: row.mode, amount: total, date: row.date }],
+        payments: [{ mode: row.mode, amount: total, date: row.date, time: row.time }],
         notes,
         isDueSettlement: true,
         settlementKind: isCollect ? 'collect' : 'pay',
@@ -4343,7 +4363,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                   ${dueBadge}
                   <p class="text-sm font-bold break-words">${escapeHtml(rowTitle)}</p>
                 </div>
-                <p class="text-[11px] text-slate-500 break-words">${escapeHtml(t.date)} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
+                <p class="text-[11px] text-slate-500 break-words">${escapeHtml(formatEntryDateTime(t.date, t.time))} • ${escapeHtml(formatTxModes(t))}${t.notes ? ` • ${escapeHtml(t.notes)}` : ''}${dueMeta}${settlementMeta}</p>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <div class="text-right">
@@ -4388,7 +4408,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
                   <span class="text-xs font-mono font-extrabold text-emerald-700 dark:text-emerald-400">#${escapeHtml(getInvoiceNumber(b.bill))}</span>
                   <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${count} ${count === 1 ? 'txn' : 'txns'}</span>
                 </div>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(formatBillDateRange(b.bill))}${b.bill.notes ? ` • ${escapeHtml(b.bill.notes)}` : ''}</p>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 break-words mt-0.5">${escapeHtml(Array.isArray(b.bill?.transactions) && b.bill.transactions.length > 0 ? formatBillDateRange(b.bill) : formatBillDateTime(b.bill.date, b.bill.time))}${b.bill.notes ? ` • ${escapeHtml(b.bill.notes)}` : ''}</p>
               </button>
               <div class="flex items-center gap-2 shrink-0">
                 <div class="text-right">
@@ -4722,7 +4742,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
     const pendingDue = getPendingDues(kind, party.key).reduce((s, e) => s + e.remaining, 0);
     const txs = [...party.txs].sort((a: any, b: any) =>
-      String(a.date || '').localeCompare(String(b.date || '')) || String(a.id || '').localeCompare(String(b.id || '')),
+      dateTimeKey(a.date, a.time).localeCompare(dateTimeKey(b.date, b.time)) || String(a.id || '').localeCompare(String(b.id || '')),
     );
     let running = 0;
     let totalIn = 0;
@@ -4746,7 +4766,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         : (t.notes || badge);
       return `
         <tr>
-          <td>${escapeHtml(formatBillDate(t.date))}</td>
+          <td>${escapeHtml(formatBillDateTime(t.date, t.time))}</td>
           <td><span class="tag ${sign > 0 ? 'em' : 'rs'}">${escapeHtml(badge)}</span> ${escapeHtml(itemsText)}</td>
           <td>${escapeHtml(formatTxModes(t))}</td>
           <td class="num ${sign > 0 ? 'em' : 'rs'}">${sign > 0 ? '+' : '-'}${escapeHtml(formatINR(amt))}</td>

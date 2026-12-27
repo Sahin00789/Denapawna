@@ -15,11 +15,13 @@ export interface BillPayment {
   mode: string;
   amount: number;
   date?: string;
+  time?: string;
 }
 
 export interface BillTransactionLine {
   txId?: string;
   date: string;
+  time?: string;
   type: 'in' | 'out';
   amount: number;
   mode: string;
@@ -42,6 +44,7 @@ export interface BillSnapshot {
   subtotal?: number;
   discount?: BillDiscount;
   date: string;
+  time?: string;
   dateFrom?: string;
   dateTo?: string;
   party: string;
@@ -109,6 +112,25 @@ export function formatBillDate(iso: string): string {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+/** Date + optional 24h time (HH:mm), for entries that carry a time. */
+export function formatBillDateTime(iso: string, time?: string): string {
+  const date = formatBillDate(iso);
+  const t = /^\d{1,2}:\d{2}$/.test(String(time || '').trim()) ? String(time).trim() : '';
+  return t ? `${date}, ${t}` : date;
+}
+
+/** Current local time as HH:mm, used as the default for new entries. */
+export function nowTimeHHMM(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Sort key combining an ISO date with an optional HH:mm time. */
+export function dateTimeKey(date?: string, time?: string): string {
+  const t = /^\d{1,2}:\d{2}$/.test(String(time || '').trim()) ? String(time).trim().padStart(5, '0') : '00:00';
+  return `${String(date || '')}T${t}`;
+}
+
 export function amountInWordsINR(num: number): string {
   const n = Math.floor(Math.abs(Number(num) || 0));
   if (n === 0) return 'Zero';
@@ -173,6 +195,7 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
         mode: String(p.mode ?? ''),
         amount: Number(p.amount || 0),
         ...(p.date ? { date: String(p.date) } : {}),
+        ...(p.time ? { time: String(p.time) } : {}),
       }))
     : [{ mode: String(tx?.mode || 'Cash'), amount: Number(tx?.amount || 0) }];
 
@@ -185,6 +208,7 @@ export function createBillSnapshot(tx: any, state: any): BillSnapshot {
       ? { discount: { type: tx.discount.type === 'percent' ? 'percent' : 'flat', value: Number(tx.discount.value || 0), amount: Number(tx.discount.amount || 0) } }
       : {}),
     date: String(tx?.date || ''),
+    ...(tx?.time ? { time: String(tx.time) } : {}),
     party: String(tx?.party || ''),
     partyEmail: tx?.partyEmail ? String(tx.partyEmail) : '',
     items: itemsList,
@@ -224,9 +248,9 @@ export function createMultiBillSnapshot(
   opts?: { billId?: string; notes?: string; party?: string; partyEmail?: string },
 ): BillSnapshot {
   const sorted = [...txs].filter(Boolean).sort((a, b) => {
-    const da = String(a?.date || '');
-    const db = String(b?.date || '');
-    if (da !== db) return da.localeCompare(db);
+    const ka = dateTimeKey(a?.date, a?.time);
+    const kb = dateTimeKey(b?.date, b?.time);
+    if (ka !== kb) return ka.localeCompare(kb);
     return String(a?.createdAt || '').localeCompare(String(b?.createdAt || ''));
   });
   const business = state?.business || {};
@@ -262,6 +286,7 @@ export function createMultiBillSnapshot(
           mode: String(p.mode ?? ''),
           amount: Number(p.amount || 0),
           ...(p.date ? { date: String(p.date) } : {}),
+          ...(p.time ? { time: String(p.time) } : {}),
         }))
       : [{ mode: String(tx?.mode || 'Cash'), amount }];
     payments.forEach((p) => {
@@ -278,6 +303,7 @@ export function createMultiBillSnapshot(
     return {
       txId: tx?.id ? String(tx.id) : '',
       date: String(tx?.date || ''),
+      ...(tx?.time ? { time: String(tx.time) } : {}),
       type,
       amount,
       mode: String(tx?.mode || payments.map((p) => p.mode).join(', ') || 'Cash'),
@@ -308,6 +334,7 @@ export function createMultiBillSnapshot(
     type: totalIn >= totalOut ? 'in' : 'out',
     amount: isMixed ? Math.abs(netBalance) : (totalIn > 0 ? totalIn : totalOut),
     date: dateTo,
+    ...(sorted[sorted.length - 1]?.time ? { time: String(sorted[sorted.length - 1].time) } : {}),
     dateFrom,
     dateTo,
     party: String(opts?.party || firstParty || 'Party'),
