@@ -605,6 +605,18 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const bwSvcEl = document.getElementById('bw-offers-services') as HTMLInputElement | null;
     if (bwProdEl) bwProdEl.checked = state.business.offersProducts !== false;
     if (bwSvcEl) bwSvcEl.checked = state.business.offersServices !== false;
+    const bwTitle = document.getElementById('bw-modal-title');
+    const bwSub = document.getElementById('bw-modal-subtitle');
+    const bwBack = document.getElementById('bw-back-btn');
+    const bwSubmit = document.getElementById('bw-submit-btn');
+    const isEditExisting = Boolean(state.hasBusiness && step === 2);
+    if (bwTitle) bwTitle.textContent = isEditExisting ? 'Edit Business' : 'Business Setup Wizard';
+    if (bwSub) bwSub.textContent = isEditExisting ? 'Update business details & offerings' : 'Do you have a business?';
+    if (bwBack) {
+      bwBack.textContent = isEditExisting ? 'Cancel' : 'Back';
+      bwBack.setAttribute('data-onclick', isEditExisting ? "closeModal('business-wizard-modal')" : 'showBusinessWizardStep(1)');
+    }
+    if (bwSubmit) bwSubmit.textContent = isEditExisting ? 'Save Changes' : 'Enable';
     openModal('business-wizard-modal');
   }
   function showBusinessWizardStep(step) { document.getElementById('bw-step-1').classList.toggle('hidden', step !== 1); document.getElementById('bw-step-2').classList.toggle('hidden', step !== 2); }

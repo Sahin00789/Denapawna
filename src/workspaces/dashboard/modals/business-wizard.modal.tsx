@@ -6,8 +6,8 @@ export default function BusinessWizardModal() {
           <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-sm sm:max-w-md lg:max-w-xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden fade-in">
             <div className="px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold leading-tight">Business Setup Wizard</h3>
-                <p className="text-[11px] text-emerald-100">Do you have a business?</p>
+                <h3 id="bw-modal-title" className="text-base font-bold leading-tight">Business Setup Wizard</h3>
+                <p id="bw-modal-subtitle" className="text-[11px] text-emerald-100">Do you have a business?</p>
               </div>
               <button type="button" data-onclick="closeModal('business-wizard-modal')" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xl leading-none">&times;</button>
             </div>
@@ -46,8 +46,8 @@ export default function BusinessWizardModal() {
                 <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Show my in-stock products &amp; services on the public portal</span>
               </label>
               <div className="pt-1 flex gap-2">
-                <button type="button" data-onclick="showBusinessWizardStep(1)" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Back</button>
-                <button type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">Enable</button>
+                <button id="bw-back-btn" type="button" data-onclick="showBusinessWizardStep(1)" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">Back</button>
+                <button id="bw-submit-btn" type="submit" className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">Enable</button>
               </div>
             </form>
           </div>
