@@ -28,9 +28,22 @@ export default function BusinessWizardModal() {
                 <input id="bw-map-url" type="url" placeholder="Google Maps Link (optional, e.g. https://maps.app.goo.gl/...)" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 <p className="text-[10px] text-slate-400 px-1">Enables Map button in store finder.</p>
               </div>
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">What do you offer?</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer select-none">
+                    <input id="bw-offers-products" type="checkbox" defaultChecked className="w-4 h-4 rounded accent-emerald-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Products</span>
+                  </label>
+                  <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer select-none">
+                    <input id="bw-offers-services" type="checkbox" defaultChecked className="w-4 h-4 rounded accent-sky-600 shrink-0" />
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Services</span>
+                  </label>
+                </div>
+              </div>
               <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-900/50 cursor-pointer">
                 <input id="bw-public-listed" type="checkbox" defaultChecked className="w-4 h-4 rounded accent-emerald-600 shrink-0" />
-                <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Show my in-stock products &amp; selling prices on the public Products portal</span>
+                <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">Show my in-stock products &amp; services on the public portal</span>
               </label>
               <div className="pt-1 flex gap-2">
                 <button type="button" data-onclick="showBusinessWizardStep(1)" className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition">Back</button>

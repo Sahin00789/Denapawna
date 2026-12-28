@@ -296,7 +296,8 @@ function ProductImageSlider({
   );
 }
 
-export default function ProductsPortalPage() {
+export default function ProductsPortalPage({ mode = 'products' }: { mode?: 'products' | 'services' }) {
+  const isServices = mode === 'services';
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const [query, setQuery] = useState(() => params.get('q') || '');
   const [pincode, setPincode] = useState(() => {
@@ -316,9 +317,9 @@ export default function ProductsPortalPage() {
 
   const [category, setCategory] = useState('All');
   const [storeFilter, setStoreFilter] = useState(() => params.get('store') || 'All');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'company' | 'local'>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'company' | 'local' | 'self_made'>('all');
   const [packagingFilter, setPackagingFilter] = useState<'all' | 'loose' | 'packaged'>('all');
-  const [inStockOnly, setInStockOnly] = useState(true);
+  const [inStockOnly, setInStockOnly] = useState(!isServices);
   const [sortBy, setSortBy] = useState<SortKey>('nearest');
   const [pageLimit, setPageLimit] = useState(PAGE_SIZE);
   const [debouncedQuery, setDebouncedQuery] = useState(() => (params.get('q') || '').trim());
@@ -338,15 +339,19 @@ export default function ProductsPortalPage() {
 
   const activeFilterCount =
     (storeFilter !== 'All' ? 1 : 0) +
-    (sourceFilter !== 'all' ? 1 : 0) +
-    (packagingFilter !== 'all' ? 1 : 0) +
-    (!inStockOnly ? 1 : 0) +
+    (!isServices && sourceFilter !== 'all' ? 1 : 0) +
+    (!isServices && packagingFilter !== 'all' ? 1 : 0) +
+    (!isServices && !inStockOnly ? 1 : 0) +
     (sortBy !== 'nearest' ? 1 : 0);
 
   // Server-filtered, paginated query (cuts egress vs downloading 500 full rows).
   const { data, isPending: loading, isFetching } = useQuery({
-    queryKey: [...queryKeys.publicListings, pinPrefix, safeSearch, inStockOnly, pageLimit],
+    queryKey: [...queryKeys.publicListings, mode, pinPrefix, safeSearch, isServices ? false : inStockOnly, pageLimit],
     queryFn: async (): Promise<{ items: PublicListing[]; source: 'multi' | 'local'; error: boolean; hasMore: boolean }> => {
+      const localItems = () =>
+        mapStateToListings(readLocalState()).filter((l) =>
+          isServices ? l.sourceType === 'service' : l.sourceType !== 'service',
+        );
       if (isSupabaseConfigured() && supabase) {
         try {
           const runQuery = async (cols: string) => {
@@ -354,7 +359,9 @@ export default function ProductsPortalPage() {
               .from('store_listings')
               .select(cols)
               .eq('public_listed', true);
-            if (inStockOnly) q = q.gt('qty', 0);
+            if (isServices) q = q.eq('source_type', 'service');
+            else q = q.neq('source_type', 'service');
+            if (!isServices && inStockOnly) q = q.gt('qty', 0);
             if (pinPrefix) q = q.like('store_pincode', `${pinPrefix}%`);
             if (safeSearch) {
               const pat = `%${safeSearch}%`;
@@ -379,12 +386,12 @@ export default function ProductsPortalPage() {
             const sliced = hasMore ? rows.slice(0, pageLimit) : rows;
             return { items: sliced.map(mapRemoteRowToListing), source: 'multi', error: false, hasMore };
           }
-          return { items: mapStateToListings(readLocalState()), source: 'local', error: Boolean(error), hasMore: false };
+          return { items: localItems(), source: 'local', error: Boolean(error), hasMore: false };
         } catch {
-          return { items: mapStateToListings(readLocalState()), source: 'local', error: true, hasMore: false };
+          return { items: localItems(), source: 'local', error: true, hasMore: false };
         }
       }
-      return { items: mapStateToListings(readLocalState()), source: 'local', error: false, hasMore: false };
+      return { items: localItems(), source: 'local', error: false, hasMore: false };
     },
   });
   const listings = useMemo(() => data?.items ?? [], [data]);
@@ -408,11 +415,12 @@ export default function ProductsPortalPage() {
     const q = query.trim().toLowerCase();
     const pin = pincode.replace(/\D/g, '');
     const list = listings
-      .filter((l) => (!inStockOnly || l.qty > 0))
+      .filter((l) => (isServices ? l.sourceType === 'service' : l.sourceType !== 'service'))
+      .filter((l) => (isServices || !inStockOnly || l.qty > 0))
       .filter((l) => category === 'All' || l.category === category)
       .filter((l) => storeFilter === 'All' || l.storeName === storeFilter)
-      .filter((l) => sourceFilter === 'all' || l.sourceType === sourceFilter)
-      .filter((l) => packagingFilter === 'all' || l.packagingType === packagingFilter)
+      .filter((l) => isServices || sourceFilter === 'all' || l.sourceType === sourceFilter)
+      .filter((l) => isServices || packagingFilter === 'all' || l.packagingType === packagingFilter)
       .filter((l) => {
         if (!q) return true;
         return `${l.productName} ${l.manufacturer} ${l.category} ${l.sku} ${l.barcode} ${l.packSummary} ${l.storeName} ${l.storeCity} ${l.storeAddress}`
@@ -433,13 +441,13 @@ export default function ProductsPortalPage() {
       return a.item.productName.localeCompare(b.item.productName);
     });
     return list;
-  }, [listings, query, pincode, category, storeFilter, sourceFilter, packagingFilter, inStockOnly, sortBy]);
+  }, [listings, isServices, query, pincode, category, storeFilter, sourceFilter, packagingFilter, inStockOnly, sortBy]);
 
   const resetFilters = () => {
     setStoreFilter('All');
     setSourceFilter('all');
     setPackagingFilter('all');
-    setInStockOnly(true);
+    setInStockOnly(!isServices);
     setSortBy('nearest');
   };
 
@@ -447,10 +455,10 @@ export default function ProductsPortalPage() {
     <section className="flex-1 bg-slate-50 px-3 py-3 sm:px-6 sm:py-6">
       <div className="mx-auto max-w-6xl space-y-2.5 sm:space-y-4">
         {/* COMPACT SEARCH HEADER */}
-        <div className="rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 p-3 sm:p-5 text-white shadow-sm space-y-2.5">
+        <div className={`rounded-2xl bg-gradient-to-r ${isServices ? 'from-sky-600 to-cyan-600' : 'from-emerald-600 to-teal-600'} p-3 sm:p-5 text-white shadow-sm space-y-2.5`}>
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-base sm:text-2xl font-extrabold tracking-tight leading-tight">
-              Find Products Nearby
+              {isServices ? 'Find Services Nearby' : 'Find Products Nearby'}
             </h1>
             <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold shrink-0">
               <span className={`w-1.5 h-1.5 rounded-full ${source === 'multi' ? 'bg-emerald-200' : 'bg-amber-300'}`} />
@@ -591,38 +599,43 @@ export default function ProductsPortalPage() {
             >
               <option value="nearest">Nearest</option>
               <option value="price-asc">Low Price</option>
-              <option value="stock-desc">High Stock</option>
+              {!isServices && <option value="stock-desc">High Stock</option>}
               <option value="name-asc">A–Z</option>
             </select>
-            <select
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value as 'all' | 'company' | 'local')}
-              aria-label="Filter by source"
-              className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
-            >
-              <option value="all">All Brands</option>
-              <option value="company">Company</option>
-              <option value="local">Local</option>
-            </select>
-            <select
-              value={packagingFilter}
-              onChange={(e) => setPackagingFilter(e.target.value as 'all' | 'loose' | 'packaged')}
-              aria-label="Filter by packaging"
-              className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
-            >
-              <option value="all">All Packs</option>
-              <option value="loose">Loose</option>
-              <option value="packaged">Packaged</option>
-            </select>
-            <label className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={inStockOnly}
-                onChange={(e) => setInStockOnly(e.target.checked)}
-                className="w-3.5 h-3.5 rounded accent-emerald-600"
-              />
-              In stock
-            </label>
+            {!isServices && (
+              <>
+                <select
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value as 'all' | 'company' | 'local' | 'self_made')}
+                  aria-label="Filter by source"
+                  className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
+                >
+                  <option value="all">All Brands</option>
+                  <option value="company">Company</option>
+                  <option value="local">Local</option>
+                  <option value="self_made">Self-Made</option>
+                </select>
+                <select
+                  value={packagingFilter}
+                  onChange={(e) => setPackagingFilter(e.target.value as 'all' | 'loose' | 'packaged')}
+                  aria-label="Filter by packaging"
+                  className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 min-w-0"
+                >
+                  <option value="all">All Packs</option>
+                  <option value="loose">Loose</option>
+                  <option value="packaged">Packaged</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-semibold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={inStockOnly}
+                    onChange={(e) => setInStockOnly(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded accent-emerald-600"
+                  />
+                  In stock
+                </label>
+              </>
+            )}
             {activeFilterCount > 0 && (
               <button
                 type="button"
@@ -693,11 +706,13 @@ export default function ProductsPortalPage() {
             {filtered.map(({ item: l, pinScore }) => {
               const inStock = l.qty > 0;
               const isLow = inStock && l.qty <= l.reorderLevel;
-              const stockBadge = !inStock
-                ? { cls: 'bg-rose-100 text-rose-700', text: 'Out' }
-                : isLow
-                  ? { cls: 'bg-amber-100 text-amber-700', text: `${l.qty} left` }
-                  : { cls: 'bg-emerald-100 text-emerald-700', text: `${l.qty} ${l.unit}` };
+              const stockBadge = l.sourceType === 'service'
+                ? { cls: 'bg-sky-100 text-sky-700', text: 'Service' }
+                : !inStock
+                  ? { cls: 'bg-rose-100 text-rose-700', text: 'Out' }
+                  : isLow
+                    ? { cls: 'bg-amber-100 text-amber-700', text: `${l.qty} left` }
+                    : { cls: 'bg-emerald-100 text-emerald-700', text: `${l.qty} ${l.unit}` };
               const locationText = [l.storeCity, l.storeAddress].filter(Boolean).join(', ');
               const hasImages = l.images.length > 0;
               return (
@@ -717,8 +732,7 @@ export default function ProductsPortalPage() {
                         {l.productName}
                       </h2>
                       <p className="text-[11px] text-slate-500 mt-0.5 break-words">
-                        {l.packSummary}
-                        {l.sourceType === 'company' && l.manufacturer ? ` • ${l.manufacturer}` : l.sourceType === 'self_made' ? ' • Self-Made' : l.sourceType === 'service' ? ' • Service' : ''}
+                        {l.sourceType === 'service' ? `Per ${l.unit} • Service` : `${l.packSummary}${l.sourceType === 'company' && l.manufacturer ? ` • ${l.manufacturer}` : l.sourceType === 'self_made' ? ' • Self-Made' : ''}`}
                       </p>
                     </div>
                     {!hasImages && (

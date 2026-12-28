@@ -485,6 +485,7 @@ export async function updateApprovalStatusInCloud(id: string, status: ApprovalSt
 const STORE_LISTINGS_TABLE = 'store_listings';
 let storeListingsTableMissing = false;
 let storeListingsHasImagesColumn = true;
+let storeListingsSupportsExtendedSourceTypes = true;
 
 export async function fetchStoreListingsFromCloud(): Promise<any[]> {
   if (!supabase || storeListingsTableMissing) return [];
@@ -530,7 +531,12 @@ export async function syncStoreListingsToCloud(state: any): Promise<boolean> {
       sku: String(p.sku || ''),
       barcode: String(p.barcode || ''),
       category: String(p.category || 'General'),
-      source_type: p.sourceType === 'company' ? 'company' : 'local',
+      source_type:
+        p.sourceType === 'company'
+          ? 'company'
+          : storeListingsSupportsExtendedSourceTypes && (p.sourceType === 'self_made' || p.sourceType === 'service')
+            ? p.sourceType
+            : 'local',
       manufacturer: p.sourceType === 'company' ? String(p.manufacturer || '') : '',
       packaging_type: p.packagingType === 'packaged' ? 'packaged' : 'loose',
       base_unit: String(p.baseUnit || p.unit || 'pcs'),
@@ -567,6 +573,18 @@ export async function syncStoreListingsToCloud(state: any): Promise<boolean> {
       if (error && storeListingsHasImagesColumn && /images/i.test(String(error.message || ''))) {
         storeListingsHasImagesColumn = false;
         const strippedRows = rows.map(({ images: _img, ...rest }) => rest);
+        const retry = await supabase.from(STORE_LISTINGS_TABLE).upsert(strippedRows, { onConflict: 'id' });
+        error = retry.error;
+      }
+      if (error && storeListingsSupportsExtendedSourceTypes && /source_type|check constraint/i.test(String(error.message || ''))) {
+        storeListingsSupportsExtendedSourceTypes = false;
+        const fallbackRows = rows.map((r) => ({
+          ...r,
+          source_type: r.source_type === 'company' ? 'company' : 'local',
+        }));
+        const strippedRows = storeListingsHasImagesColumn
+          ? fallbackRows
+          : fallbackRows.map(({ images: _img, ...rest }) => rest);
         const retry = await supabase.from(STORE_LISTINGS_TABLE).upsert(strippedRows, { onConflict: 'id' });
         error = retry.error;
       }

@@ -467,11 +467,86 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
   // NAV
   const SECONDARY_VIEWS = new Set(['observers', 'business', 'stock', 'services', 'analytics', 'monitored', 'profile', 'customers', 'suppliers']);
+  function bizOffersProducts(): boolean {
+    return !state.hasBusiness || state.business?.offersProducts !== false;
+  }
+  function bizOffersServices(): boolean {
+    return !state.hasBusiness || state.business?.offersServices !== false;
+  }
+  function userDirectTxEnabled(): boolean {
+    return state.user?.enableDirectTx !== false;
+  }
+  function setUserDirectTxEnabled(enabled: boolean) {
+    if (!state.user) state.user = {};
+    state.user.enableDirectTx = Boolean(enabled);
+    if (!enabled && ledgerKindFilter === 'cash') ledgerKindFilter = 'all';
+    saveState();
+    renderAll();
+    showToast(`Direct transactions ${enabled ? 'enabled' : 'hidden'}`);
+  }
+  function openUserProfileEditModal() {
+    const u = state.user || {};
+    const setVal = (id: string, v: string) => { const el = document.getElementById(id) as HTMLInputElement | null; if (el) el.value = v; };
+    setVal('up-edit-name', String(u.name || ''));
+    setVal('up-edit-phone', String(u.phone || ''));
+    setVal('up-edit-whatsapp', String(u.whatsapp || ''));
+    openModal('edit-profile-modal');
+    setTimeout(() => (document.getElementById('up-edit-name') as HTMLInputElement | null)?.focus(), 50);
+  }
+  function copyMobileToWhatsapp() {
+    const phone = String((document.getElementById('up-edit-phone') as HTMLInputElement | null)?.value || '').trim();
+    const waEl = document.getElementById('up-edit-whatsapp') as HTMLInputElement | null;
+    if (waEl) waEl.value = phone;
+  }
+  function submitUserProfileEdit(e: Event) {
+    e.preventDefault();
+    const name = String((document.getElementById('up-edit-name') as HTMLInputElement | null)?.value || '').trim();
+    const phone = String((document.getElementById('up-edit-phone') as HTMLInputElement | null)?.value || '').trim();
+    const whatsapp = String((document.getElementById('up-edit-whatsapp') as HTMLInputElement | null)?.value || '').trim();
+    if (!name) { showToast('Enter your name', 'error'); return; }
+    if (!state.user) state.user = {};
+    state.user.name = name;
+    state.user.phone = phone;
+    state.user.whatsapp = whatsapp;
+    saveState();
+    closeModal('edit-profile-modal');
+    renderAll();
+    showToast('Profile updated');
+  }
+  function setBusinessOffering(kind: 'products' | 'services', checked: boolean) {
+    if (!state.business) state.business = {};
+    const curP = state.business.offersProducts !== false;
+    const curS = state.business.offersServices !== false;
+    const nextP = kind === 'products' ? Boolean(checked) : curP;
+    const nextS = kind === 'services' ? Boolean(checked) : curS;
+    if (!nextP && !nextS) {
+      showToast('Keep at least Products or Services enabled', 'error');
+      renderBusinessProfile();
+      return;
+    }
+    state.business.offersProducts = nextP;
+    state.business.offersServices = nextS;
+    if (!nextP && ledgerKindFilter === 'product') ledgerKindFilter = 'all';
+    if (!nextS && ledgerKindFilter === 'service') ledgerKindFilter = 'all';
+    if (!nextP && currentView === 'stock') currentView = 'ledger';
+    if (!nextS && currentView === 'services') currentView = 'ledger';
+    saveState();
+    renderAll();
+    showToast(`Updated: ${nextP && nextS ? 'Products & Services' : nextP ? 'Products only' : 'Services only'}`);
+  }
   function switchView(view) {
     if (!state.hasBusiness && (view === 'stock' || view === 'analytics' || view === 'customers')) {
       const label = view === 'stock' ? 'Stock & Inventory' : view === 'analytics' ? 'Analytics & Reports' : 'Customers';
       showToast(`Set up a business to unlock ${label}`);
       openBusinessWizard();
+      return;
+    }
+    if (view === 'stock' && !bizOffersProducts()) {
+      showToast('Enable Products in Business Profile to use Stock & Inventory');
+      return;
+    }
+    if (view === 'services' && !bizOffersServices()) {
+      showToast('Enable Services in Business Profile to use Services');
       return;
     }
     if (view === 'customers' || view === 'suppliers') activePartyKey[view] = null;
@@ -526,6 +601,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (mapEl) mapEl.value = state.business.mapUrl || '';
     const pubEl = document.getElementById('bw-public-listed') as HTMLInputElement | null;
     if (pubEl) pubEl.checked = state.business.publicListed !== false;
+    const bwProdEl = document.getElementById('bw-offers-products') as HTMLInputElement | null;
+    const bwSvcEl = document.getElementById('bw-offers-services') as HTMLInputElement | null;
+    if (bwProdEl) bwProdEl.checked = state.business.offersProducts !== false;
+    if (bwSvcEl) bwSvcEl.checked = state.business.offersServices !== false;
     openModal('business-wizard-modal');
   }
   function showBusinessWizardStep(step) { document.getElementById('bw-step-1').classList.toggle('hidden', step !== 1); document.getElementById('bw-step-2').classList.toggle('hidden', step !== 2); }
@@ -546,12 +625,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     }
     const pubEl = document.getElementById('bw-public-listed') as HTMLInputElement | null;
     if (pubEl) state.business.publicListed = pubEl.checked;
+    const bwProdEl = document.getElementById('bw-offers-products') as HTMLInputElement | null;
+    const bwSvcEl = document.getElementById('bw-offers-services') as HTMLInputElement | null;
+    const offersP = bwProdEl ? bwProdEl.checked : true;
+    const offersS = bwSvcEl ? bwSvcEl.checked : true;
+    if (!offersP && !offersS) {
+      showToast('Select at least Products or Services', 'error');
+      return;
+    }
+    state.business.offersProducts = offersP;
+    state.business.offersServices = offersS;
     if (!state.business.inviteCode) state.business.inviteCode = 'DP-' + Math.floor(1000 + Math.random() * 9000);
     state.hasBusiness = true;
     saveState();
     closeModal('business-wizard-modal');
     renderAll();
-    showToast('Business saved! Sell, Stock, Analytics & Customers unlocked.');
+    showToast('Business saved! Workspace updated.');
   }
   function syncTaxSplitControls(supplyType: 'intra' | 'inter', totalFallback: number) {
     const cgstEl = document.getElementById('tax-cgst-rate') as HTMLInputElement | null;
@@ -944,6 +1033,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     syncBizLockedBtn('stock', 'Stock & Inventory', 'data-drawer-stock-lock', 'drawer-stock-lock');
     syncBizLockedBtn('analytics', 'Analytics & Reports', 'data-drawer-analytics-lock');
     syncBizLockedBtn('customers', 'Customers', 'data-drawer-customers-lock');
+    // Show/hide Product vs Service nav items & ledger filter chips based on Business Profile offerings
+    const offersProd = bizOffersProducts();
+    const offersSvc = bizOffersServices();
+    document.querySelectorAll('button.drawer-btn[data-view="stock"]').forEach((el) => {
+      (el as HTMLElement).classList.toggle('hidden', state.hasBusiness && !offersProd);
+    });
+    document.querySelectorAll('button.drawer-btn[data-view="services"]').forEach((el) => {
+      (el as HTMLElement).classList.toggle('hidden', !offersSvc);
+    });
+    document.getElementById('ledger-kind-product')?.classList.toggle('hidden', !offersProd);
+    document.getElementById('ledger-kind-service')?.classList.toggle('hidden', !offersSvc);
+    const directOn = userDirectTxEnabled();
+    document.getElementById('ledger-kind-cash')?.classList.toggle('hidden', !directOn);
+    if ((!offersProd && ledgerKindFilter === 'product') || (!offersSvc && ledgerKindFilter === 'service') || (!directOn && ledgerKindFilter === 'cash')) {
+      ledgerKindFilter = 'all';
+    }
     document.querySelectorAll('[data-customers-count]').forEach((el) => {
       (el as HTMLElement).classList.toggle('hidden', !state.hasBusiness);
     });
@@ -1895,16 +2000,30 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function syncTxKindButtons() {
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
     const activeTextCls = isIn ? 'text-rose-600' : 'text-emerald-600';
-    const btns: Array<[string, 'product' | 'service' | 'cash']> = [
-      ['tx-kind-product', 'product'],
-      ['tx-kind-service', 'service'],
-      ['tx-kind-cash', 'cash'],
+    const offersProd = bizOffersProducts();
+    const offersSvc = bizOffersServices();
+    const directOn = userDirectTxEnabled();
+    const prodBtn = document.getElementById('tx-kind-product');
+    const svcBtn = document.getElementById('tx-kind-service');
+    const cashBtn = document.getElementById('tx-kind-cash');
+    const row = prodBtn?.parentElement;
+    if (prodBtn) prodBtn.classList.toggle('hidden', !offersProd);
+    if (svcBtn) svcBtn.classList.toggle('hidden', !offersSvc);
+    if (cashBtn) cashBtn.classList.toggle('hidden', !directOn);
+    const visibleCount = (offersProd ? 1 : 0) + (offersSvc ? 1 : 0) + (directOn ? 1 : 0);
+    if (row) {
+      row.className = `${visibleCount <= 1 ? 'hidden ' : ''}mt-3 grid ${visibleCount === 3 ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-xl bg-black/15 border border-white/20 backdrop-blur-sm`;
+    }
+    const btns: Array<[HTMLElement | null, 'product' | 'service' | 'cash']> = [
+      [prodBtn, 'product'],
+      [svcBtn, 'service'],
+      [cashBtn, 'cash'],
     ];
-    btns.forEach(([id, k]) => {
-      const btn = document.getElementById(id);
+    btns.forEach(([btn, k]) => {
       if (!btn) return;
+      const hidden = (k === 'product' && !offersProd) || (k === 'service' && !offersSvc) || (k === 'cash' && !directOn);
       const active = txEntryKind === k;
-      btn.className = `py-1.5 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
+      btn.className = `${hidden ? 'hidden ' : ''}py-1.5 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
         active
           ? `bg-white ${activeTextCls} shadow-sm`
           : 'text-white/85 hover:text-white hover:bg-white/10'
@@ -2124,7 +2243,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     clearSelectedTxParty();
     refreshRegisteredProfiles();
     txItems = [];
-    setTxEntryKind('product');
+    setTxEntryKind(bizOffersProducts() ? 'product' : bizOffersServices() ? 'service' : 'cash');
     txModes = ['Cash'];
     txModeAmounts = {};
     txDatedPayments = [{ date: selectedLedgerDate || todayISO(), time: nowTimeHHMM(), mode: 'Cash', amount: 0 }];
@@ -2410,7 +2529,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       selectedLedgerMonth = date.slice(0, 7);
     }
     txItems = [];
-    setTxEntryKind('product');
+    setTxEntryKind(bizOffersProducts() ? 'product' : bizOffersServices() ? 'service' : 'cash');
     txModes = ['Cash'];
     txModeAmounts = {};
     txDatedPayments = [];
@@ -3437,40 +3556,30 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
   function setProductSourceType(src: SourceType) {
     const next: SourceType =
-      src === 'company' ? 'company' : src === 'self_made' ? 'self_made' : src === 'service' ? 'service' : 'local';
+      src === 'company' ? 'company' : src === 'self_made' ? 'self_made' : 'local';
     (document.getElementById('prod-source-type') as HTMLInputElement).value = next;
     const localBtn = document.getElementById('prod-src-local');
     const compBtn = document.getElementById('prod-src-company');
     const selfBtn = document.getElementById('prod-src-self-made');
-    const svcBtn = document.getElementById('prod-src-service');
     if (localBtn) localBtn.className = `py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${next === 'local' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
     if (compBtn) compBtn.className = `py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${next === 'company' ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-sm' : 'text-slate-500'}`;
     if (selfBtn) selfBtn.className = `py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${next === 'self_made' ? 'bg-white dark:bg-slate-900 text-violet-600 shadow-sm' : 'text-slate-500'}`;
-    if (svcBtn) svcBtn.className = `py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${next === 'service' ? 'bg-white dark:bg-slate-900 text-sky-600 shadow-sm' : 'text-slate-500'}`;
-    const isService = next === 'service';
-    const hasRecipe = next === 'self_made' || isService;
     const wrap = document.getElementById('prod-manufacturer-wrap');
     const input = document.getElementById('prod-manufacturer') as HTMLInputElement | null;
     if (wrap) wrap.classList.toggle('hidden', next !== 'company');
     if (input) input.required = next === 'company';
-    document.getElementById('prod-packaging-wrap')?.classList.toggle('hidden', isService);
-    document.getElementById('prod-reorder-wrap')?.classList.toggle('hidden', isService);
-    document.getElementById('prod-qty-wrap')?.classList.toggle('hidden', isService);
-    document.getElementById('prod-expiry-wrap')?.classList.toggle('hidden', isService);
+    document.getElementById('prod-packaging-wrap')?.classList.remove('hidden');
+    document.getElementById('prod-reorder-wrap')?.classList.remove('hidden');
+    document.getElementById('prod-qty-wrap')?.classList.remove('hidden');
+    document.getElementById('prod-expiry-wrap')?.classList.remove('hidden');
     const qtyInput = document.getElementById('prod-qty') as HTMLInputElement | null;
     const isEditing = Boolean(String((document.getElementById('prod-edit-id') as HTMLInputElement | null)?.value || '').trim());
-    if (qtyInput) qtyInput.required = !isService && !isEditing;
-    if (isService) {
-      setProductPackagingType('loose');
-      const unitSel = document.getElementById('prod-unit') as HTMLSelectElement | null;
-      if (unitSel && !isEditing && unitSel.value === 'pcs') unitSel.value = 'service';
-      syncProductUnitLabels();
-    }
+    if (qtyInput) qtyInput.required = !isEditing;
     const ingHeading = document.getElementById('prod-ing-heading');
-    if (ingHeading) ingHeading.textContent = isService ? 'Materials / Parts (optional)' : 'Ingredients / Recipe (optional)';
+    if (ingHeading) ingHeading.textContent = 'Ingredients / Recipe (optional)';
     const ingWrap = document.getElementById('prod-ingredients-wrap');
-    if (ingWrap) ingWrap.classList.toggle('hidden', !hasRecipe);
-    if (hasRecipe) {
+    if (ingWrap) ingWrap.classList.toggle('hidden', next !== 'self_made');
+    if (next === 'self_made') {
       renderModalIngredientSelect();
       renderModalIngredients();
     }
@@ -3896,10 +4005,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const name = val('prod-name');
     const rawSrc = val('prod-source-type');
     const sourceType: SourceType =
-      rawSrc === 'company' ? 'company' : rawSrc === 'self_made' ? 'self_made' : rawSrc === 'service' ? 'service' : 'local';
+      rawSrc === 'company' ? 'company' : rawSrc === 'self_made' ? 'self_made' : 'local';
     const manufacturer = sourceType === 'company' ? val('prod-manufacturer') : '';
     if (sourceType === 'company' && !manufacturer) { showToast('Enter manufacturing company / brand name', 'error'); return; }
-    const hasRecipe = sourceType === 'self_made' || sourceType === 'service';
+    const hasRecipe = sourceType === 'self_made';
     const ingredients: ProductIngredient[] = hasRecipe
       ? modalProductIngredients
           .filter((ing) => ing && ing.productId && ing.productId !== editId && Number(ing.qtyPerUnit) > 0)
@@ -3908,7 +4017,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const autoDeductIngredients = hasRecipe
       ? Boolean((document.getElementById('prod-auto-deduct-ingredients') as HTMLInputElement | null)?.checked)
       : false;
-    const packagingType: PackagingType = sourceType === 'service' ? 'loose' : (val('prod-packaging-type') === 'packaged' ? 'packaged' : 'loose');
+    const packagingType: PackagingType = val('prod-packaging-type') === 'packaged' ? 'packaged' : 'loose';
     const category = val('prod-cat') || state.categories[0] || 'General';
     const baseUnit = val('prod-unit') || 'pcs';
     const packSize = packagingType === 'packaged' ? Math.max(0.001, parseFloat(val('prod-pack-size')) || 1) : 1;
@@ -3958,7 +4067,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       }
       const purchaseRate = Math.max(0, parseFloat(val('prod-purchase-price')) || 0);
       const sellingRate = Math.max(0, parseFloat(val('prod-price')) || 0);
-      const qty = sourceType === 'service' ? 0 : Math.max(0, parseFloat(val('prod-qty')) || 0);
+      const qty = Math.max(0, parseFloat(val('prod-qty')) || 0);
       const expiryDate = val('prod-expiry');
       const created = normalizeProduct({
         id: uid(),
@@ -4362,7 +4471,31 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
         </div>
       </div>
 
-      ${state.hasBusiness ? `<!-- TAX DETAILS CARD -->
+      ${state.hasBusiness ? `<!-- BUSINESS OFFERINGS CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-3">
+        <div>
+          <h3 class="text-sm font-extrabold">Business Offerings</h3>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Choose what your business offers. Unchecked items are hidden across the app.</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label class="flex items-center gap-3 p-3 rounded-2xl border cursor-pointer select-none transition ${bizOffersProducts() ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'}">
+            <input type="checkbox" ${bizOffersProducts() ? 'checked' : ''} onchange="setBusinessOffering('products', this.checked)" class="w-4 h-4 rounded accent-emerald-600 shrink-0" />
+            <div class="min-w-0">
+              <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">Products</p>
+              <p class="text-[10px] text-slate-500 dark:text-slate-400">Stock &amp; Inventory, product entries</p>
+            </div>
+          </label>
+          <label class="flex items-center gap-3 p-3 rounded-2xl border cursor-pointer select-none transition ${bizOffersServices() ? 'border-sky-300 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'}">
+            <input type="checkbox" ${bizOffersServices() ? 'checked' : ''} onchange="setBusinessOffering('services', this.checked)" class="w-4 h-4 rounded accent-sky-600 shrink-0" />
+            <div class="min-w-0">
+              <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">Services</p>
+              <p class="text-[10px] text-slate-500 dark:text-slate-400">Service catalog, rates &amp; billing units</p>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <!-- TAX DETAILS CARD -->
       <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -4508,8 +4641,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             </div>
             <p class="text-xs text-emerald-100 break-words mt-0.5">${escapeHtml(u.email || '—')}</p>
           </div>
+          <button type="button" onclick="openUserProfileEditModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold shrink-0 transition cursor-pointer">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+            <span>Edit</span>
+          </button>
         </div>
-        <div class="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Full Name</p>
             <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(u.name || '—')}</p>
@@ -4519,10 +4656,25 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(u.email || '—')}</p>
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
-            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Phone</p>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mobile</p>
             <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(u.phone || '—')}</p>
           </div>
+          <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">WhatsApp</p>
+            <p class="text-sm font-bold mt-0.5 break-words">${escapeHtml(u.whatsapp || '—')}</p>
+          </div>
         </div>
+      </div>
+
+      <!-- PREFERENCES CARD -->
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5">
+        <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
+          <div class="min-w-0">
+            <h3 class="text-sm font-extrabold">Direct Transactions</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Show the <b>Direct</b> option in Input/Output modals and ledger filters (for udhaar, pay &amp; collect without items).</p>
+          </div>
+          <input type="checkbox" ${userDirectTxEnabled() ? 'checked' : ''} onchange="setUserDirectTxEnabled(this.checked)" class="w-5 h-5 rounded accent-violet-600 shrink-0 cursor-pointer" />
+        </label>
       </div>
 
       <!-- USER QR CARD -->
@@ -6138,7 +6290,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, setLedgerKindFilter, openActiveLedgerModal, setTxModalType, setTxEntryKind, setTxCashPurpose, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, toggleTxItemDeductIngredients, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, addModalIngredient, updateModalIngredientQty, removeModalIngredient, applyIngredientCostToPurchase, submitProduct, openServiceModal, submitService, setServiceCategory, syncServiceUnitLabels, addServiceMaterial, updateServiceMaterialQty, removeServiceMaterial, applyServiceMaterialCost, renderServices, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, toggleProducePanel, submitProduceStock, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, onTaxSupplyTypeChange, onTaxSplitRateInput, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, setLedgerKindFilter, openActiveLedgerModal, setTxModalType, setTxEntryKind, setTxCashPurpose, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, toggleTxItemDeductIngredients, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, addModalIngredient, updateModalIngredientQty, removeModalIngredient, applyIngredientCostToPurchase, submitProduct, openServiceModal, submitService, setServiceCategory, syncServiceUnitLabels, addServiceMaterial, updateServiceMaterialQty, removeServiceMaterial, applyServiceMaterialCost, renderServices, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, toggleProducePanel, submitProduceStock, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, setBusinessOffering, openUserProfileEditModal, copyMobileToWhatsapp, submitUserProfileEdit, setUserDirectTxEnabled, openTaxSetupModal, onTaxSupplyTypeChange, onTaxSplitRateInput, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {

@@ -302,7 +302,7 @@ create table if not exists public.global_products (
   sku text unique,
   barcode text unique,
   name text not null,
-  source_type text not null default 'local' check (source_type in ('company', 'local')),
+  source_type text not null default 'local' check (source_type in ('company', 'local', 'self_made', 'service')),
   manufacturer text not null default '',
   packaging_type text not null default 'loose' check (packaging_type in ('loose', 'packaged')),
   category text not null default 'General',
@@ -317,6 +317,28 @@ create table if not exists public.global_products (
   check (source_type <> 'company' or length(trim(manufacturer)) > 0),
   check (packaging_type <> 'loose' or pack_size = 1)
 );
+
+-- Upgrade existing global_products source_type check constraint idempotently
+do $$
+declare
+  c_name text;
+begin
+  select con.conname into c_name
+  from pg_constraint con
+  join pg_class rel on rel.oid = con.conrelid
+  join pg_namespace nsp on nsp.oid = rel.relnamespace
+  where nsp.nspname = 'public'
+    and rel.relname = 'global_products'
+    and con.contype = 'c'
+    and pg_get_constraintdef(con.oid) like '%source_type%company%local%';
+  if c_name is not null then
+    execute format('alter table public.global_products drop constraint %I', c_name);
+  end if;
+  alter table public.global_products
+    add constraint global_products_source_type_check
+    check (source_type in ('company', 'local', 'self_made', 'service'));
+exception when duplicate_object then null;
+end $$;
 
 alter table public.global_products enable row level security;
 
@@ -424,7 +446,7 @@ create table if not exists public.store_listings (
   sku text not null default '',
   barcode text not null default '',
   category text not null default 'General',
-  source_type text not null default 'local' check (source_type in ('company', 'local')),
+  source_type text not null default 'local' check (source_type in ('company', 'local', 'self_made', 'service')),
   manufacturer text not null default '',
   packaging_type text not null default 'loose' check (packaging_type in ('loose', 'packaged')),
   base_unit text not null default 'pcs',
@@ -439,6 +461,32 @@ create table if not exists public.store_listings (
 );
 
 alter table public.store_listings add column if not exists images jsonb not null default '[]'::jsonb;
+
+-- Upgrade existing store_listings source_type check constraint idempotently
+do $$
+declare
+  c_name text;
+begin
+  select con.conname into c_name
+  from pg_constraint con
+  join pg_class rel on rel.oid = con.conrelid
+  join pg_namespace nsp on nsp.oid = rel.relnamespace
+  where nsp.nspname = 'public'
+    and rel.relname = 'store_listings'
+    and con.contype = 'c'
+    and pg_get_constraintdef(con.oid) like '%source_type%company%local%';
+  if c_name is not null then
+    execute format('alter table public.store_listings drop constraint %I', c_name);
+  end if;
+  alter table public.store_listings
+    add constraint store_listings_source_type_check
+    check (source_type in ('company', 'local', 'self_made', 'service'));
+exception when duplicate_object then null;
+end $$;
+
+create index if not exists idx_store_listings_public_source_type
+  on public.store_listings (source_type)
+  where public_listed = true;
 
 alter table public.store_listings enable row level security;
 
@@ -570,6 +618,7 @@ create table if not exists public.transactions (
   id text primary key,
   owner_id uuid not null references auth.users(id) on delete cascade,
   tx_type text not null check (tx_type in ('in', 'out')),
+  entry_kind text not null default 'product' check (entry_kind in ('product', 'service', 'cash')),
   tx_date date not null default current_date,
   party_name text not null default '',
   party_email text not null default '',
@@ -614,6 +663,20 @@ create index if not exists idx_transactions_owner_date
 
 create index if not exists idx_transactions_owner_type_date
   on public.transactions (owner_id, tx_type, tx_date desc);
+
+alter table public.transactions
+  add column if not exists entry_kind text not null default 'product';
+
+do $$
+begin
+  alter table public.transactions
+    add constraint transactions_entry_kind_check
+    check (entry_kind in ('product', 'service', 'cash'));
+exception when duplicate_object then null;
+end $$;
+
+create index if not exists idx_transactions_owner_kind_date
+  on public.transactions (owner_id, entry_kind, tx_date desc);
 
 -- =====================================================================
 -- 12. Weekly Automated Cleanup via pg_cron (runs only if pg_cron is enabled)

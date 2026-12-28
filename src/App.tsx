@@ -23,6 +23,7 @@ function resolveWorkspace(pathname: string) {
   if (
     pathname === '/' ||
     pathname.startsWith('/products') ||
+    pathname.startsWith('/services') ||
     pathname.startsWith('/stores') ||
     pathname.startsWith('/about') ||
     pathname.startsWith('/terms') ||

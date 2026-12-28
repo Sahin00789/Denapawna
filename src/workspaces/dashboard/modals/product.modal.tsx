@@ -24,11 +24,10 @@ export default function ProductModal() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-500">Type / Source</label>
-                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                     <button id="prod-src-local" type="button" data-onclick="setProductSourceType('local')" className="py-1.5 rounded-lg text-[11px] font-bold transition bg-white dark:bg-slate-900 text-emerald-600 shadow-sm cursor-pointer">Local</button>
                     <button id="prod-src-company" type="button" data-onclick="setProductSourceType('company')" className="py-1.5 rounded-lg text-[11px] font-bold transition text-slate-500 cursor-pointer">Company</button>
                     <button id="prod-src-self-made" type="button" data-onclick="setProductSourceType('self_made')" className="py-1.5 rounded-lg text-[11px] font-bold transition text-slate-500 cursor-pointer">Self-Made</button>
-                    <button id="prod-src-service" type="button" data-onclick="setProductSourceType('service')" className="py-1.5 rounded-lg text-[11px] font-bold transition text-slate-500 cursor-pointer">Service</button>
                   </div>
                 </div>
                 <div id="prod-packaging-wrap" className="space-y-1.5">
@@ -84,11 +83,6 @@ export default function ProductModal() {
                     <option value="ml">ml</option>
                     <option value="box">box</option>
                     <option value="bag">bag</option>
-                    <option value="service">service</option>
-                    <option value="hr">hr</option>
-                    <option value="day">day</option>
-                    <option value="visit">visit</option>
-                    <option value="job">job</option>
                   </select>
                 </div>
                 <div id="prod-reorder-wrap" className="col-span-2 sm:col-span-1">
