@@ -78,23 +78,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data, error } = await supabase.auth.getSession();
         if (!active) return;
         if (error) console.warn('Auth getSession error:', error.message);
-        let current = data?.session ?? null;
-        if (current) {
-          const boundToDevice = await verifyDeviceSessionForDevice(current);
-          if (!active) return;
-          if (!boundToDevice) {
-            // Session was revoked on this device or belongs to another device.
-            await revokeDeviceSessionFromSession(current).catch(() => {});
-            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-            current = null;
-            toast.error('Session was not bound to this device. Please sign in again.');
-          } else {
-            void syncDeviceSessionFromSession(current);
-          }
-        }
+        const current = data?.session ?? null;
+
+        // Offline-first: render immediately from cached session without blocking on network checks.
         setSession(current);
-        syncProfile(current);
         setLoading(false);
+
+        if (current && (typeof navigator === 'undefined' || navigator.onLine)) {
+          syncProfile(current);
+          verifyDeviceSessionForDevice(current)
+            .then(async (boundToDevice) => {
+              if (!active) return;
+              if (!boundToDevice) {
+                await revokeDeviceSessionFromSession(current).catch(() => {});
+                await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+                if (!active) return;
+                setSession(null);
+                toast.error('Session was not bound to this device. Please sign in again.');
+              } else {
+                void syncDeviceSessionFromSession(current);
+              }
+            })
+            .catch(() => {
+              // Ignore transient network errors — keep working offline from local cache.
+            });
+        }
       } catch (err) {
         if (!active) return;
         console.warn('Auth init failed:', err);

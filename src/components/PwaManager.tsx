@@ -185,9 +185,11 @@ export default function PwaManager() {
       {!isOnline && (
         <div
           role="status"
-          className="fixed top-0 inset-x-0 z-[90] bg-amber-500 text-white text-[11px] font-bold px-3 py-1.5 text-center shadow-md"
+          aria-live="polite"
+          className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[90] max-w-[calc(100%-1.5rem)] rounded-full bg-slate-900/95 text-white border border-slate-700/80 shadow-xl backdrop-blur-sm px-3.5 py-1.5 flex items-center gap-2 text-[11px] font-semibold whitespace-nowrap"
         >
-          You&apos;re offline — cached pages remain available
+          <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+          <span className="truncate">Offline — changes save locally &amp; sync when online</span>
         </div>
       )}
 
@@ -219,7 +221,7 @@ export default function PwaManager() {
         </div>
       )}
 
-      {showInstallBanner && !needRefresh && (
+      {showInstallBanner && !needRefresh && isOnline && (
         <div
           role="region"
           aria-label="Install Denapawna app"
