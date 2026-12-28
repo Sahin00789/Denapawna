@@ -7,6 +7,7 @@ import TxDetailModal from './modals/tx-detail.modal';
 import BillModal from './modals/bill.modal';
 import MultiBillModal from './modals/multi-bill.modal';
 import ProductModal from './modals/product.modal';
+import ServiceModal from './modals/service.modal';
 import CategoryModal from './modals/category.modal';
 import RateHistoryModal from './modals/rate-history.modal';
 import StockLedgerModal from './modals/stock-ledger.modal';
@@ -32,6 +33,7 @@ export default function DashboardMarkup() {
       <BillModal />
       <MultiBillModal />
       <ProductModal />
+      <ServiceModal />
       <CategoryModal />
       <RateHistoryModal />
       <StockLedgerModal />

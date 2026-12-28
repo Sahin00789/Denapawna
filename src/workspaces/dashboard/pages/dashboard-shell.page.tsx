@@ -1,6 +1,7 @@
 import DesktopSidenav from './desktop-sidenav';
 import LedgerPage from './ledger.page';
 import StockPage from './stock.page';
+import ServicesPage from './services.page';
 import AnalyticsPage from './analytics.page';
 import BusinessProfilePage from './business-profile.page';
 import UserProfilePage from './user-profile.page';
@@ -53,6 +54,7 @@ export default function DashboardShellPage() {
         <main className="flex-1 w-full pb-[calc(5rem+env(safe-area-inset-bottom))] sm:pb-24">
           <LedgerPage />
           <StockPage />
+          <ServicesPage />
           <AnalyticsPage />
           <BusinessProfilePage />
           <UserProfilePage />

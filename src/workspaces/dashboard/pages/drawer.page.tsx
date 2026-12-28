@@ -34,6 +34,13 @@ export default function DrawerPage() {
                   </span>
                   <span id="drawer-stock-lock" className="hidden px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300 shrink-0">Locked</span>
                 </button>
+
+                <button type="button" data-view="services" data-onclick="switchView('services'); closeDrawer();" className="drawer-btn w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
+                  <span className="flex items-center gap-3 min-w-0">
+                    <svg className="w-5 h-5 text-sky-500 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" /></svg>
+                    <span className="break-words">Services</span>
+                  </span>
+                </button>
       
                 <button type="button" data-view="analytics" data-onclick="switchView('analytics'); closeDrawer();" className="drawer-btn w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">
                   <span className="flex items-center gap-3 min-w-0">

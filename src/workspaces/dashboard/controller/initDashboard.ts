@@ -466,7 +466,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   }
 
   // NAV
-  const SECONDARY_VIEWS = new Set(['observers', 'business', 'stock', 'analytics', 'monitored', 'profile', 'customers', 'suppliers']);
+  const SECONDARY_VIEWS = new Set(['observers', 'business', 'stock', 'services', 'analytics', 'monitored', 'profile', 'customers', 'suppliers']);
   function switchView(view) {
     if (!state.hasBusiness && (view === 'stock' || view === 'analytics' || view === 'customers')) {
       const label = view === 'stock' ? 'Stock & Inventory' : view === 'analytics' ? 'Analytics & Reports' : 'Customers';
@@ -985,7 +985,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       kNet.textContent = formatINR(dayNet);
       kNet.className = `text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words ${dayNet < 0 ? 'text-rose-600 dark:text-rose-400' : dayNet > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`;
     }
-    renderLedger(); renderStock(); renderBusinessProfile(); renderUserProfile(); renderObservers(); renderMonitoredKhatas(); renderParties('customers'); renderParties('suppliers'); renderDashboardSnapshot();
+    renderLedger(); renderStock(); renderServices(); renderBusinessProfile(); renderUserProfile(); renderObservers(); renderMonitoredKhatas(); renderParties('customers'); renderParties('suppliers'); renderDashboardSnapshot();
   }
 
   function formatTxParticulars(t: any): string {
@@ -3106,6 +3106,269 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
   function recalcTxAmountFromItem() { syncTxAmount(); }
 
   function setStockCategory(cat: string) { activeStockCategory = cat; renderStock(); }
+  let activeServiceCategory = 'All';
+  let modalServiceMaterials: ProductIngredient[] = [];
+  function setServiceCategory(cat: string) { activeServiceCategory = cat; renderServices(); }
+  function computeServiceMaterialsCost(): number {
+    return Math.round(modalServiceMaterials.reduce((sum, ing) => {
+      const ip = (state.products as ProductRecord[]).find((x) => x.id === ing.productId);
+      const rate = Number(ip?.avgPurchaseRate || ip?.purchaseRate || 0);
+      return sum + (Number(ing.qtyPerUnit || 0) * rate);
+    }, 0) * 100) / 100;
+  }
+  function syncServiceUnitLabels() {
+    const unit = String((document.getElementById('svc-unit') as HTMLSelectElement | null)?.value || 'service').trim() || 'service';
+    const setText = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    setText('svc-cost-unit', unit);
+    setText('svc-rate-unit', unit);
+    setText('svc-mat-parent-unit', unit);
+  }
+  function renderServiceMaterialSelect() {
+    const sel = document.getElementById('svc-ingredient-select') as HTMLSelectElement | null;
+    if (!sel) return;
+    const editId = String((document.getElementById('svc-edit-id') as HTMLInputElement | null)?.value || '').trim();
+    const usedIds = new Set(modalServiceMaterials.map((i) => i.productId));
+    const candidates = (state.products as ProductRecord[])
+      .filter((p) => p.isActive !== false && p.sourceType !== 'service' && p.id !== editId && !usedIds.has(p.id))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    sel.innerHTML = candidates.length
+      ? `<option value="">Select product / material…</option>` + candidates.map((p) =>
+          `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.unit)} • ${p.qty} avail)</option>`,
+        ).join('')
+      : `<option value="">No products available</option>`;
+  }
+  function renderServiceMaterials() {
+    const listEl = document.getElementById('svc-ingredients-list');
+    const costEl = document.getElementById('svc-mat-cost-preview');
+    const useCostBtn = document.getElementById('svc-mat-use-cost-btn');
+    if (listEl) {
+      if (!modalServiceMaterials.length) {
+        listEl.innerHTML = `<p class="text-[10px] text-slate-400 italic py-1">No materials wired. Add products below or leave empty.</p>`;
+      } else {
+        listEl.innerHTML = modalServiceMaterials.map((ing, idx) => {
+          const ip = (state.products as ProductRecord[]).find((x) => x.id === ing.productId);
+          const nm = ip?.name || ing.productName || 'Item';
+          const u = ip?.unit || ing.unit || 'pcs';
+          const rate = Number(ip?.avgPurchaseRate || ip?.purchaseRate || 0);
+          const lineCost = Math.round(Number(ing.qtyPerUnit || 0) * rate * 100) / 100;
+          return `<div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-violet-200/70 dark:border-violet-900/40 text-xs">
+            <div class="min-w-0 flex-1">
+              <p class="font-bold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(nm)}</p>
+              <p class="text-[9px] text-slate-400">${ip ? `${ip.qty} ${escapeHtml(u)} in stock` : 'Removed product'}${lineCost > 0 ? ` • Est. ${formatINR(lineCost)}` : ''}</p>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <input type="number" step="0.001" min="0.001" value="${ing.qtyPerUnit}" oninput="updateServiceMaterialQty(${idx}, this.value)" aria-label="Material quantity" class="w-16 px-2 py-1 text-[11px] font-bold text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+              <span class="text-[10px] font-semibold text-slate-500 w-9 truncate">${escapeHtml(u)}</span>
+              <button type="button" onclick="removeServiceMaterial(${idx})" aria-label="Remove material" class="w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center text-sm leading-none cursor-pointer">&times;</button>
+            </div>
+          </div>`;
+        }).join('');
+      }
+    }
+    const totalCost = computeServiceMaterialsCost();
+    if (costEl) costEl.textContent = totalCost > 0 ? `Est. ${formatINR(totalCost)}` : '';
+    if (useCostBtn) useCostBtn.classList.toggle('hidden', totalCost <= 0);
+  }
+  function addServiceMaterial() {
+    const sel = document.getElementById('svc-ingredient-select') as HTMLSelectElement | null;
+    const qtyEl = document.getElementById('svc-ingredient-qty') as HTMLInputElement | null;
+    const productId = String(sel?.value || '').trim();
+    const qtyPerUnit = Math.round((parseFloat(qtyEl?.value || '0') || 0) * 1000) / 1000;
+    if (!productId) { showToast('Pick a material / product first', 'error'); return; }
+    if (qtyPerUnit <= 0) { showToast('Enter qty greater than 0', 'error'); return; }
+    const p = (state.products as ProductRecord[]).find((x) => x.id === productId);
+    if (!p) return;
+    modalServiceMaterials.push({
+      productId: p.id,
+      productName: p.name,
+      unit: p.unit || 'pcs',
+      qtyPerUnit,
+    });
+    if (qtyEl) qtyEl.value = '1';
+    renderServiceMaterialSelect();
+    renderServiceMaterials();
+  }
+  function updateServiceMaterialQty(idx: number, val: string) {
+    const ing = modalServiceMaterials[idx];
+    if (!ing) return;
+    ing.qtyPerUnit = Math.max(0.001, Math.round((parseFloat(val) || 0) * 1000) / 1000);
+    const totalCost = computeServiceMaterialsCost();
+    const costEl = document.getElementById('svc-mat-cost-preview');
+    if (costEl) costEl.textContent = totalCost > 0 ? `Est. ${formatINR(totalCost)}` : '';
+  }
+  function removeServiceMaterial(idx: number) {
+    modalServiceMaterials.splice(idx, 1);
+    renderServiceMaterialSelect();
+    renderServiceMaterials();
+  }
+  function applyServiceMaterialCost() {
+    const cost = computeServiceMaterialsCost();
+    const costInput = document.getElementById('svc-cost') as HTMLInputElement | null;
+    if (costInput && cost > 0) {
+      costInput.value = String(cost);
+      showToast(`Cost set to ${formatINR(cost)}`);
+    }
+  }
+  function renderServices() {
+    const bar = document.getElementById('services-category-bar');
+    const grid = document.getElementById('services-grid');
+    if (!bar || !grid) return;
+    const allServices = (state.products as ProductRecord[]).filter((p) => p.isActive !== false && p.sourceType === 'service');
+    const cats = ['All', ...Array.from(new Set(allServices.map((s) => s.category || 'General')))];
+    const jsArg = (s: string) => escapeHtml(JSON.stringify(String(s ?? '')));
+    bar.innerHTML =
+      cats.map((c) => {
+        const active = activeServiceCategory === c;
+        return `<button type="button" onclick="setServiceCategory(${jsArg(c)})" class="px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition cursor-pointer ${active ? 'bg-sky-600 text-white shadow-sm' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'}">${escapeHtml(c)}</button>`;
+      }).join('') +
+      `<button type="button" onclick="openCategoryModal()" aria-label="Manage categories" title="Manage categories" class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 border border-dashed border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300 transition cursor-pointer"><span>+ Category</span></button>`;
+    const list = allServices.filter((s) => activeServiceCategory === 'All' || (s.category || 'General') === activeServiceCategory);
+    if (!list.length) {
+      grid.innerHTML = `<div class="col-span-full p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 space-y-2">
+        <p class="text-sm font-bold text-slate-600 dark:text-slate-300">No services yet</p>
+        <p class="text-xs text-slate-400">Tap <b>+</b> above to add your first service with optional material deduction.</p>
+      </div>`;
+      return;
+    }
+    grid.innerHTML = list.map((s) => {
+      const matCount = Array.isArray(s.ingredients) ? s.ingredients.length : 0;
+      return `
+        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3 flex flex-col justify-between">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${escapeHtml(s.category)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300">Per ${escapeHtml(s.unit)}</span>
+                ${matCount > 0 ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100/70 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300">${matCount} ${matCount === 1 ? 'material' : 'materials'}</span>` : ''}
+              </div>
+              <h3 class="text-sm font-extrabold mt-1.5 break-words">${escapeHtml(s.name)}</h3>
+              <p class="text-[10px] font-mono text-slate-400 break-words">${escapeHtml(s.sku)}${s.hsnCode ? ` • SAC ${escapeHtml(s.hsnCode)}` : ''}${s.taxRate > 0 ? ` • GST ${s.taxRate}%` : ''}</p>
+            </div>
+            <button type="button" onclick="openServiceModal(${jsArg(s.id)})" title="Edit service" aria-label="Edit service" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 transition cursor-pointer"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70"><p class="text-[9px] font-bold text-slate-500">Cost</p><p class="text-xs font-extrabold break-words">${formatINR(s.purchaseRate || 0)}</p></div>
+            <div class="p-2 rounded-xl bg-sky-50/70 dark:bg-sky-950/30"><p class="text-[9px] font-bold text-sky-700 dark:text-sky-400">Rate</p><p class="text-xs font-extrabold break-words">${formatINR(s.sellingRate)}</p></div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="openRateModal(${jsArg(s.id)})" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition cursor-pointer">Rate</button>
+            <button type="button" onclick="openServiceModal(${jsArg(s.id)})" class="py-2 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-xs font-bold transition cursor-pointer">${matCount > 0 ? 'Materials' : 'Edit'}</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+  function openServiceModal(editId = '') {
+    const catOptions = state.categories.length ? state.categories : ['General'];
+    const catSel = document.getElementById('svc-cat') as HTMLSelectElement | null;
+    if (catSel) catSel.innerHTML = catOptions.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    const setVal = (id: string, v: string) => { const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null; if (el) el.value = v; };
+    setVal('svc-edit-id', editId);
+    const titleEl = document.getElementById('svc-modal-title');
+    const autoDeductEl = document.getElementById('svc-auto-deduct') as HTMLInputElement | null;
+    if (editId) {
+      const s = (state.products as ProductRecord[]).find((x) => x.id === editId);
+      if (!s) return;
+      if (catSel && s.category && !catOptions.includes(s.category)) {
+        catSel.innerHTML = [s.category, ...catOptions].map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      }
+      if (titleEl) titleEl.textContent = 'Edit Service';
+      setVal('svc-name', s.name);
+      setVal('svc-cat', s.category);
+      setVal('svc-unit', s.baseUnit || s.unit || 'service');
+      setVal('svc-cost', s.purchaseRate > 0 ? String(s.purchaseRate) : '');
+      setVal('svc-rate', String(s.sellingRate || 0));
+      setVal('svc-hsn', s.hsnCode || '');
+      setVal('svc-tax-rate', s.taxRate > 0 ? String(s.taxRate) : '');
+      modalServiceMaterials = Array.isArray(s.ingredients) ? s.ingredients.map((i) => ({ ...i })) : [];
+      if (autoDeductEl) autoDeductEl.checked = s.autoDeductIngredients !== false;
+    } else {
+      if (titleEl) titleEl.textContent = 'Add Service';
+      setVal('svc-name', '');
+      setVal('svc-unit', 'service');
+      setVal('svc-cost', '');
+      setVal('svc-rate', '');
+      setVal('svc-hsn', '');
+      setVal('svc-tax-rate', '');
+      modalServiceMaterials = [];
+      if (autoDeductEl) autoDeductEl.checked = true;
+    }
+    syncServiceUnitLabels();
+    renderServiceMaterialSelect();
+    renderServiceMaterials();
+    openModal('service-modal');
+    setTimeout(() => (document.getElementById('svc-name') as HTMLInputElement | null)?.focus(), 50);
+  }
+  function submitService(e: Event) {
+    e.preventDefault();
+    const val = (id: string) => String((document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value || '').trim();
+    const editId = val('svc-edit-id');
+    const name = val('svc-name');
+    if (!name) { showToast('Enter service name', 'error'); return; }
+    const category = val('svc-cat') || state.categories[0] || 'General';
+    const baseUnit = val('svc-unit') || 'service';
+    const purchaseRate = Math.max(0, parseFloat(val('svc-cost')) || 0);
+    const sellingRate = Math.max(0, parseFloat(val('svc-rate')) || 0);
+    const hsnCode = val('svc-hsn');
+    const taxRate = Math.max(0, parseFloat(val('svc-tax-rate')) || 0);
+    const ingredients: ProductIngredient[] = modalServiceMaterials
+      .filter((i) => i && i.productId && i.productId !== editId && Number(i.qtyPerUnit) > 0)
+      .map((i) => ({ ...i, qtyPerUnit: Math.round(Number(i.qtyPerUnit) * 1000) / 1000 }));
+    const autoDeductIngredients = Boolean((document.getElementById('svc-auto-deduct') as HTMLInputElement | null)?.checked);
+
+    if (editId) {
+      const s = (state.products as ProductRecord[]).find((x) => x.id === editId);
+      if (s) {
+        s.name = name;
+        s.sourceType = 'service';
+        s.manufacturer = '';
+        s.packagingType = 'loose';
+        s.category = category;
+        s.baseUnit = baseUnit;
+        s.packSize = 1;
+        s.packUnit = null;
+        s.purchaseRate = purchaseRate;
+        s.sellingRate = sellingRate;
+        s.price = sellingRate;
+        s.hsnCode = hsnCode;
+        s.taxRate = taxRate;
+        s.ingredients = ingredients;
+        s.autoDeductIngredients = autoDeductIngredients;
+        s.updatedAt = new Date().toISOString();
+        recomputeProductAggregates(s);
+      }
+      showToast('Service updated');
+    } else {
+      const dup = findMatchingProduct(state.products, { name, sourceType: 'service', packagingType: 'loose', baseUnit });
+      if (dup) {
+        showToast(`Service already exists (${dup.name})`, 'error');
+        return;
+      }
+      const created = normalizeProduct({
+        id: uid(),
+        name,
+        sourceType: 'service',
+        packagingType: 'loose',
+        category,
+        baseUnit,
+        purchaseRate,
+        sellingRate,
+        hsnCode,
+        taxRate,
+        qty: 0,
+        batches: [],
+        ingredients,
+        autoDeductIngredients,
+        rateHistory: sellingRate > 0 ? [{ price: sellingRate, purchaseRate, date: todayISO() }] : [],
+        stockHistory: [],
+      }, state.products);
+      state.products.unshift(created);
+      showToast(`Service added (${created.sku})`);
+    }
+    saveState();
+    closeModal('service-modal');
+    renderServices();
+    renderStock();
+  }
   function renderStock() {
     const cats = ['All', ...state.categories];
     const bar = document.getElementById('stock-category-bar'); if (!bar) return;
@@ -3117,7 +3380,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       }).join('') +
       `<button type="button" onclick="openCategoryModal()" aria-label="Manage categories" title="Add, edit, or delete categories" class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/40 border border-dashed border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 transition cursor-pointer"><svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg><span>Manage</span></button>`;
     const list = (state.products as ProductRecord[])
-      .filter(p => p.isActive !== false)
+      .filter(p => p.isActive !== false && p.sourceType !== 'service')
       .filter(p => activeStockCategory === 'All' || p.category === activeStockCategory);
     const grid = document.getElementById('stock-grid'); if (!grid) return;
     if (!list.length) { grid.innerHTML = `<div class="col-span-full p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">No products in this category. Tap <b>+</b> to add one.</div>`; return; }
@@ -5875,7 +6138,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, setLedgerKindFilter, openActiveLedgerModal, setTxModalType, setTxEntryKind, setTxCashPurpose, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, toggleTxItemDeductIngredients, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, addModalIngredient, updateModalIngredientQty, removeModalIngredient, applyIngredientCostToPurchase, submitProduct, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, toggleProducePanel, submitProduceStock, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, onTaxSupplyTypeChange, onTaxSplitRateInput, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, setLedgerKindFilter, openActiveLedgerModal, setTxModalType, setTxEntryKind, setTxCashPurpose, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, toggleTxItemDeductIngredients, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, addModalIngredient, updateModalIngredientQty, removeModalIngredient, applyIngredientCostToPurchase, submitProduct, openServiceModal, submitService, setServiceCategory, syncServiceUnitLabels, addServiceMaterial, updateServiceMaterialQty, removeServiceMaterial, applyServiceMaterialCost, renderServices, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, toggleProducePanel, submitProduceStock, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, openTaxSetupModal, onTaxSupplyTypeChange, onTaxSplitRateInput, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
