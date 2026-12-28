@@ -21,10 +21,10 @@ export default function InputOutputModal() {
 
               {/* Unified Entry Kind Switcher: Product | Service | Cash / Direct */}
               <input id="tx-entry-kind" type="hidden" defaultValue="product" />
-              <div className="mt-3 grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/15 border border-white/20">
-                <button id="tx-kind-product" type="button" data-onclick="setTxEntryKind('product')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition bg-white text-slate-900 shadow-sm cursor-pointer">Product</button>
+              <div className="mt-3 grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/15 border border-white/20 backdrop-blur-sm">
+                <button id="tx-kind-product" type="button" data-onclick="setTxEntryKind('product')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition bg-white text-rose-600 shadow-sm cursor-pointer">Product</button>
                 <button id="tx-kind-service" type="button" data-onclick="setTxEntryKind('service')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition text-white/85 hover:text-white cursor-pointer">Service</button>
-                <button id="tx-kind-cash" type="button" data-onclick="setTxEntryKind('cash')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition text-white/85 hover:text-white cursor-pointer">Cash / Direct</button>
+                <button id="tx-kind-cash" type="button" data-onclick="setTxEntryKind('cash')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition text-white/85 hover:text-white cursor-pointer">Direct</button>
               </div>
 
               <div id="tx-step-pills-row" className="mt-2.5 grid grid-cols-3 gap-1.5">
@@ -127,7 +127,7 @@ export default function InputOutputModal() {
                       <div className="min-w-0">
                         <p id="tx-step-2-kicker" className="pm-kicker">Step 02 • Products</p>
                         <p id="tx-step-2-title" className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Select Products</p>
-                        <p id="tx-step-2-sub" className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Add items now, or switch to Cash / Direct.</p>
+                        <p id="tx-step-2-sub" className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Add items now, or switch to Direct.</p>
                       </div>
                     </div>
                     <button type="button" data-onclick="openItemPickerModal()" className="pm-primary inline-flex items-center gap-1.5 !py-2.5 !px-3.5 !rounded-xl !shadow-none text-[11px] font-extrabold shrink-0">
@@ -159,7 +159,7 @@ export default function InputOutputModal() {
                         <label htmlFor="tx-amount" className="pm-label !mb-1">Net Amount <span className="text-[9px] font-extrabold uppercase tracking-wider pm-accent-text">• Auto</span></label>
                         <p className="text-[10px] text-slate-400">Total after discount</p>
                       </div>
-                      <span id="tx-payment-only-badge" className="hidden px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">Cash / Direct</span>
+                      <span id="tx-payment-only-badge" className="hidden px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">Direct</span>
                     </div>
                     <div className="mt-3 flex items-end gap-2">
                       <span className="text-2xl font-extrabold text-slate-400 leading-none pb-1">₹</span>

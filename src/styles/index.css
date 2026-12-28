@@ -450,6 +450,9 @@ html, body {
   transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.14s var(--ease-out-expo);
   cursor: pointer;
 }
+.pm-step-tab.hidden {
+  display: none;
+}
 .pm-step-tab[data-done="true"] {
   background: rgba(255, 255, 255, 0.22);
   color: #fff;

@@ -124,7 +124,7 @@ export default function LedgerPage() {
                     <button id="ledger-kind-all" type="button" data-onclick="setLedgerKindFilter('all')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-slate-900 text-white dark:bg-white dark:text-slate-900 transition cursor-pointer">All Types</button>
                     <button id="ledger-kind-product" type="button" data-onclick="setLedgerKindFilter('product')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer">Product</button>
                     <button id="ledger-kind-service" type="button" data-onclick="setLedgerKindFilter('service')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer">Service</button>
-                    <button id="ledger-kind-cash" type="button" data-onclick="setLedgerKindFilter('cash')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer">Cash / Direct</button>
+                    <button id="ledger-kind-cash" type="button" data-onclick="setLedgerKindFilter('cash')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer">Direct</button>
                   </div>
                 </div>
 

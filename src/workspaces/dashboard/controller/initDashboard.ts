@@ -1068,7 +1068,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const kindBadge = kind === 'service'
         ? '<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300">SERVICE</span>'
         : kind === 'cash' && !t.isDueSettlement
-          ? '<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">CASH</span>'
+          ? '<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">DIRECT</span>'
           : '';
       const monthLabel = String(t.date || '').slice(0, 7) ? formatMonthShort(String(t.date || '').slice(0, 7)) : '';
       return `
@@ -1892,15 +1892,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const el = document.getElementById('tx-notes') as HTMLInputElement | null;
     if (el) el.value = note;
   }
-  function setTxEntryKind(kind: 'product' | 'service' | 'cash') {
-    txEntryKind = kind === 'service' ? 'service' : kind === 'cash' ? 'cash' : 'product';
-    const kindInput = document.getElementById('tx-entry-kind') as HTMLInputElement | null;
-    if (kindInput) kindInput.value = txEntryKind;
-    if (txEntryKind === 'cash') {
-      txItems = [];
-      renderTxItems();
-      if (txStep === 2) txStep = 3;
-    }
+  function syncTxKindButtons() {
+    const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    const activeTextCls = isIn ? 'text-rose-600' : 'text-emerald-600';
     const btns: Array<[string, 'product' | 'service' | 'cash']> = [
       ['tx-kind-product', 'product'],
       ['tx-kind-service', 'service'],
@@ -1912,10 +1906,21 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const active = txEntryKind === k;
       btn.className = `py-1.5 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
         active
-          ? 'bg-white text-slate-900 shadow-sm'
-          : 'text-white/85 hover:text-white'
+          ? `bg-white ${activeTextCls} shadow-sm`
+          : 'text-white/85 hover:text-white hover:bg-white/10'
       }`;
     });
+  }
+  function setTxEntryKind(kind: 'product' | 'service' | 'cash') {
+    txEntryKind = kind === 'service' ? 'service' : kind === 'cash' ? 'cash' : 'product';
+    const kindInput = document.getElementById('tx-entry-kind') as HTMLInputElement | null;
+    if (kindInput) kindInput.value = txEntryKind;
+    if (txEntryKind === 'cash') {
+      txItems = [];
+      renderTxItems();
+      if (txStep === 2) txStep = 3;
+    }
+    syncTxKindButtons();
     renderTxCashPurposeChips();
     renderTxStep();
     syncTxAmount();
@@ -1927,7 +1932,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const isService = txEntryKind === 'service';
     const totalSteps = isCash ? 2 : 3;
     const displayStep = isCash && txStep === 3 ? 2 : txStep;
-    const kindLabel = isCash ? 'Cash / Direct' : isService ? 'Service' : 'Product';
+    const kindLabel = isCash ? 'Direct' : isService ? 'Service' : 'Product';
     const stepLabels = isCash
       ? ['Choose counterparty', 'Confirm payment']
       : ['Choose counterparty', isService ? 'Select services' : 'Select products', 'Confirm payment'];
@@ -1940,11 +1945,22 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
 
     const pillsRow = document.getElementById('tx-step-pills-row');
     if (pillsRow) pillsRow.className = `mt-2.5 grid ${isCash ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5`;
-    document.getElementById('tx-step-pill-2')?.classList.toggle('hidden', isCash);
+    const pill2 = document.getElementById('tx-step-pill-2');
+    if (pill2) {
+      pill2.classList.toggle('hidden', isCash);
+      pill2.style.display = isCash ? 'none' : '';
+      pill2.setAttribute('aria-hidden', String(isCash));
+    }
     const pill2Label = document.getElementById('tx-step-pill-2-label');
     if (pill2Label) pill2Label.textContent = isService ? 'Services' : 'Products';
     const pill3Num = document.getElementById('tx-step-pill-3-num');
     if (pill3Num) pill3Num.textContent = isCash ? '2' : '3';
+    const amtHint = document.getElementById('tx-amount-hint');
+    if (amtHint && txItems.length === 0) {
+      amtHint.textContent = isCash
+        ? 'Enter amount in Payment 1 below'
+        : `Enter amount in Payment 1 below (or add ${isService ? 'services' : 'products'} in Step 2)`;
+    }
 
     const step2Kicker = document.getElementById('tx-step-2-kicker');
     if (step2Kicker) step2Kicker.textContent = isService ? 'Step 02 • Services' : 'Step 02 • Products';
@@ -2083,6 +2099,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (partyLabel) partyLabel.textContent = isIn ? 'Party / Input From' : 'Party / Output To';
     document.getElementById('tx-modal')?.setAttribute('data-tx-mode', modalType);
     renderTxPartyQuick();
+    syncTxKindButtons();
     renderTxCashPurposeChips();
     renderTxStep();
   }
