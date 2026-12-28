@@ -4466,36 +4466,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
           </div>
           <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Status</p>
-            <p class="text-sm font-bold mt-0.5 ${state.hasBusiness ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}">${state.hasBusiness ? 'Active' : 'Personal Mode'}</p>
+            <p class="text-sm font-bold mt-0.5 ${state.hasBusiness ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300'}">${state.hasBusiness ? `Active • ${bizOffersProducts() && bizOffersServices() ? 'Products & Services' : bizOffersProducts() ? 'Products' : 'Services'}` : 'Personal Mode'}</p>
           </div>
         </div>
       </div>
 
-      ${state.hasBusiness ? `<!-- BUSINESS OFFERINGS CARD -->
-      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-3">
-        <div>
-          <h3 class="text-sm font-extrabold">Business Offerings</h3>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Choose what your business offers. Unchecked items are hidden across the app.</p>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label class="flex items-center gap-3 p-3 rounded-2xl border cursor-pointer select-none transition ${bizOffersProducts() ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'}">
-            <input type="checkbox" ${bizOffersProducts() ? 'checked' : ''} onchange="setBusinessOffering('products', this.checked)" class="w-4 h-4 rounded accent-emerald-600 shrink-0" />
-            <div class="min-w-0">
-              <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">Products</p>
-              <p class="text-[10px] text-slate-500 dark:text-slate-400">Stock &amp; Inventory, product entries</p>
-            </div>
-          </label>
-          <label class="flex items-center gap-3 p-3 rounded-2xl border cursor-pointer select-none transition ${bizOffersServices() ? 'border-sky-300 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'}">
-            <input type="checkbox" ${bizOffersServices() ? 'checked' : ''} onchange="setBusinessOffering('services', this.checked)" class="w-4 h-4 rounded accent-sky-600 shrink-0" />
-            <div class="min-w-0">
-              <p class="text-xs font-extrabold text-slate-800 dark:text-slate-100">Services</p>
-              <p class="text-[10px] text-slate-500 dark:text-slate-400">Service catalog, rates &amp; billing units</p>
-            </div>
-          </label>
-        </div>
-      </div>
-
-      <!-- TAX DETAILS CARD -->
+      ${state.hasBusiness ? `<!-- TAX DETAILS CARD -->
       <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
