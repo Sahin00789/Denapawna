@@ -482,7 +482,12 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (!enabled && ledgerKindFilter === 'cash') ledgerKindFilter = 'all';
     saveState();
     renderAll();
-    showToast(`Direct transactions ${enabled ? 'enabled' : 'hidden'}`);
+    showToast(`Personal Udhaar entries ${enabled ? 'enabled' : 'hidden'}`);
+  }
+  function openPersonalUdhaarModal() {
+    const toggle = document.getElementById('pu-enable') as HTMLInputElement | null;
+    if (toggle) toggle.checked = userDirectTxEnabled();
+    openModal('personal-udhaar-modal');
   }
   function openUserProfileEditModal() {
     const u = state.user || {};
@@ -1185,7 +1190,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       const kindBadge = kind === 'service'
         ? '<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300">SERVICE</span>'
         : kind === 'cash' && !t.isDueSettlement
-          ? '<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">DIRECT</span>'
+          ? '<span class="px-1.5 py-0.5 rounded-full text-[8px] sm:text-[9px] font-bold shrink-0 bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">UDHAAR</span>'
           : '';
       const monthLabel = String(t.date || '').slice(0, 7) ? formatMonthShort(String(t.date || '').slice(0, 7)) : '';
       return `
@@ -2063,7 +2068,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const isService = txEntryKind === 'service';
     const totalSteps = isCash ? 2 : 3;
     const displayStep = isCash && txStep === 3 ? 2 : txStep;
-    const kindLabel = isCash ? 'Direct' : isService ? 'Service' : 'Product';
+    const kindLabel = isCash ? 'Personal Udhaar' : isService ? 'Service' : 'Product';
     const stepLabels = isCash
       ? ['Choose counterparty', 'Confirm payment']
       : ['Choose counterparty', isService ? 'Select services' : 'Select products', 'Confirm payment'];
@@ -2274,6 +2279,27 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     if (txItems.length > 0 && validItems.length !== txItems.length) {
       showToast('Enter a valid quantity (> 0) for all selected items or remove invalid rows', 'error');
       return;
+    }
+    if (type === 'in') {
+      const blockedSelfMade = validItems.find((it) => {
+        const matched = findMatchingProduct(state.products, {
+          id: it.itemId,
+          barcode: it.barcode,
+          sku: it.sku,
+          name: it.itemName,
+          sourceType: it.sourceType,
+          manufacturer: it.manufacturer,
+          packagingType: it.packagingType,
+          baseUnit: it.baseUnit || it.unit,
+          packSize: it.packSize,
+          packUnit: it.packUnit,
+        });
+        return matched?.sourceType === 'self_made' || it.sourceType === 'self_made';
+      });
+      if (blockedSelfMade) {
+        showToast(`"${blockedSelfMade.itemName}" is Self-Made. Add stock using + Produce in Stock, not Input/Purchase.`, 'error');
+        return;
+      }
     }
     const itemsTotal = validItems.reduce((s, it) => s + (Number(it.price || 0) * Number(it.qty || 0)), 0);
     const datedMode = txDatedPayments.length > 0;
@@ -3147,6 +3173,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
     const items = (state.products as ProductRecord[])
       .filter(p => p.isActive !== false)
+      .filter(p => !(isIn && p.sourceType === 'self_made'))
       .filter(p => txEntryKind === 'service' ? p.sourceType === 'service' : txEntryKind === 'product' ? p.sourceType !== 'service' : true)
       .filter(p => itemPickerCategory === 'All' || p.category === itemPickerCategory)
       .filter(p => !q || `${p.name} ${p.manufacturer || ''} ${p.sku || ''} ${p.barcode || ''} ${formatPackSummary(p)}`.toLowerCase().includes(q));
@@ -3205,6 +3232,10 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const p: ProductRecord | undefined = state.products.find(x => x.id === id);
     if (!p) return;
     const isIn = (document.getElementById('tx-type') as HTMLInputElement | null)?.value !== 'out';
+    if (isIn && p.sourceType === 'self_made') {
+      showToast('Self-made products are stocked via + Produce in Stock, not Input/Purchase', 'error');
+      return;
+    }
     const activeRate = isIn ? (Number(p.purchaseRate || p.avgPurchaseRate || p.sellingRate) || 0) : (Number(p.sellingRate || p.price) || 0);
     const existing = txItems.find(it => it.itemId === p.id);
     if (existing) {
@@ -3558,8 +3589,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
             <span>Stock value: <b class="text-slate-700 dark:text-slate-200">${formatINR(p.stockValue)}</b></span>
             ${p.mrp > 0 ? `<span>MRP: <b>${formatINR(p.mrp)}</b></span>` : ''}
           </div>`}
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid ${p.sourceType === 'self_made' ? 'grid-cols-3' : 'grid-cols-2'} gap-2">
             <button type="button" onclick="openRateModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition cursor-pointer">Rate</button>
+            ${p.sourceType === 'self_made' ? `<button type="button" onclick="openStockLedgerModal(${jsArg(p.id)}, true)" class="py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold transition cursor-pointer">+ Produce</button>` : ''}
             <button type="button" onclick="openStockLedgerModal(${jsArg(p.id)})" class="py-2 rounded-xl bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-xs font-bold transition cursor-pointer">Batches</button>
           </div>
         </div>`;
@@ -4269,7 +4301,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     openRateModal(p.id);
     showToast('Purchase & selling rates updated');
   }
-  function openStockLedgerModal(id) {
+  function openStockLedgerModal(id, openProduce = false) {
     const p: ProductRecord | undefined = state.products.find(x => x.id === id);
     if (!p) return;
     currentLedgerProdId = id;
@@ -4286,7 +4318,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     const producePanel = document.getElementById('sl-produce-panel');
     const produceUnitEl = document.getElementById('sl-produce-unit');
     const produceDeductWrap = document.getElementById('sl-produce-deduct-wrap');
-    if (producePanel) producePanel.classList.add('hidden');
+    if (producePanel) producePanel.classList.toggle('hidden', !(openProduce && p.sourceType === 'self_made'));
     if (ingSection) {
       const isSelfMade = p.sourceType === 'self_made';
       const isService = p.sourceType === 'service';
@@ -4343,6 +4375,9 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       return `<div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between gap-2 text-xs"><div class="min-w-0"><div class="flex items-center gap-1.5 flex-wrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badge}">${label}</span>${h.batchCode ? `<span class="font-mono text-[9px] text-slate-400">${escapeHtml(h.batchCode)}</span>` : ''}</div><p class="text-[11px] text-slate-500 mt-1 break-words">${escapeHtml(h.note || '—')}</p></div><span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(h.date)}</span></div>`;
     }).join('') : `<p class="text-center text-xs text-slate-400 py-4">No movements yet.</p>`;
     openModal('stock-ledger-modal');
+    if (openProduce && p.sourceType === 'self_made') {
+      setTimeout(() => (document.getElementById('sl-produce-qty') as HTMLInputElement | null)?.focus(), 60);
+    }
   }
   function toggleProducePanel() {
     const panel = document.getElementById('sl-produce-panel');
@@ -4655,14 +4690,15 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
       </div>
 
       <!-- PREFERENCES CARD -->
-      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5">
-        <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
-          <div class="min-w-0">
-            <h3 class="text-sm font-extrabold">Direct Transactions</h3>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Show the <b>Direct</b> option in Input/Output modals and ledger filters (for udhaar, pay &amp; collect without items).</p>
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h3 class="text-sm font-extrabold">Personal Udhaar</h3>
+            <span class="px-2 py-0.5 rounded-full text-[9px] font-bold ${userDirectTxEnabled() ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'}">${userDirectTxEnabled() ? 'Enabled' : 'Off'}</span>
           </div>
-          <input type="checkbox" ${userDirectTxEnabled() ? 'checked' : ''} onchange="setUserDirectTxEnabled(this.checked)" class="w-5 h-5 rounded accent-violet-600 shrink-0 cursor-pointer" />
-        </label>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Loans, pay &amp; collect without items — manage in a modal.</p>
+        </div>
+        <button type="button" onclick="openPersonalUdhaarModal()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0 transition cursor-pointer">${userDirectTxEnabled() ? 'Manage' : 'Enable'}</button>
       </div>
 
       <!-- USER QR CARD -->
@@ -6278,7 +6314,7 @@ export function initDashboard(): { getState: () => any; cleanup: () => void } | 
     renderParties(kind);
   }
 
-  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, setLedgerKindFilter, openActiveLedgerModal, setTxModalType, setTxEntryKind, setTxCashPurpose, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, toggleTxItemDeductIngredients, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, addModalIngredient, updateModalIngredientQty, removeModalIngredient, applyIngredientCostToPurchase, submitProduct, openServiceModal, submitService, setServiceCategory, syncServiceUnitLabels, addServiceMaterial, updateServiceMaterialQty, removeServiceMaterial, applyServiceMaterialCost, renderServices, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, toggleProducePanel, submitProduceStock, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, setBusinessOffering, openUserProfileEditModal, copyMobileToWhatsapp, submitUserProfileEdit, setUserDirectTxEnabled, openTaxSetupModal, onTaxSupplyTypeChange, onTaxSplitRateInput, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
+  Object.assign(window, { signInWithGoogle, logoutUser, toggleTheme, openDrawer, closeDrawer, switchView, openPersonalUdhaarModal, openStockViewFromDrawer, setLedgerTab, setLedgerMonth, setLedgerDate, setLedgerKindFilter, openActiveLedgerModal, setTxModalType, setTxEntryKind, setTxCashPurpose, goTxStep, nextTxStep, prevTxStep, renderTxStep, renderTxPartyQuick, openModal, closeModal, submitTx, openTxDetailModal, duplicateCurrentTx, deleteCurrentTx, openBillForTx, openBillFromDetail, openMultiBillModal, openMultiBillFromDetail, toggleMultiBillTx, setMultiBillSelectAll, onMultiBillDateFilterChange, submitMultiBill, openSavedBill, deleteSavedBill, shareBill, openPublicBill, openItemPickerModal, openNewItemInPicker, closeNewItemInPicker, submitNewItemInPicker, setPickerNewSourceType, setPickerNewPackagingType, syncPickerUnitLabels, renderItemPicker, selectPickerItem, recalcTxAmountFromItem, updateTxItemQty, updateTxItemPrice, removeTxItem, toggleTxItemDeductIngredients, onTxPartyEmailInput, onTxPartyEmailBlur, clearSelectedTxParty, selectUserSuggestion, toggleTxMode, updateTxModeAmount, setTxDiscountType, syncTxAmount, addTxPaymentDateRow, addRemainingTxPaymentDate, updateTxPaymentDateRow, removeTxPaymentDateRow, openProductModal, openBarcodeScanner, fetchProductImagesForModal, changeProductImageSlot, removeProductImage, setProductSourceType, setProductPackagingType, syncProductUnitLabels, addModalIngredient, updateModalIngredientQty, removeModalIngredient, applyIngredientCostToPurchase, submitProduct, openServiceModal, submitService, setServiceCategory, syncServiceUnitLabels, addServiceMaterial, updateServiceMaterialQty, removeServiceMaterial, applyServiceMaterialCost, renderServices, openCategoryModal, submitCategory, deleteCategory, deleteCurrentCategory, openRateModal, saveNewRate, openStockLedgerModal, toggleProducePanel, submitProduceStock, openAdjustStockModal, updateAdjDiff, submitAdjustStock, openBusinessWizard, showBusinessWizardStep, setNoBusinessMode, completeBusinessWizard, setBusinessOffering, openUserProfileEditModal, copyMobileToWhatsapp, submitUserProfileEdit, setUserDirectTxEnabled, openTaxSetupModal, onTaxSupplyTypeChange, onTaxSplitRateInput, toggleTaxFields, saveTaxSetup, renderLedger, clearLedgerSearch, sendDueReminder, renderStock, setStockCategory, setItemPickerCategory, renderObservers, openObserverModal, submitObserver, removeObserver, onObserverEmailInput, onObserverEmailBlur, clearSelectedObserver, renderMonitoredKhatas, openMonitoredKhata, setMonitoredTab, removeMonitoredKhata, setCustomerDueFilter, renderParties, openPartyLedger, closePartyLedger, printCurrentPartyStatement, exportKhataBackup, triggerRestoreBackup, handleRestoreBackupFile, openTxFromParty, openTxFromPartyModal, openMultiBillFromPartyModal, openAddPartyModal, submitAddParty, openDueModal, addDuePaymentRow, updateDuePaymentRow, removeDuePaymentRow, fillFullDueAmount, updateDuePreview, submitDueSettlement, removeDevice, syncNowFromCloud, shareUserQrSticker, downloadUserQrSticker, openUserQrScanner, clearScannedUser, startEntryWithScannedUser, addScannedUserAsObserver });
 
   // Delegate data-* handlers from TSX-rendered markup (React doesn't bind inline onclick strings).
   const runHandler = (el: Element | null, attr: string, event: Event) => {
