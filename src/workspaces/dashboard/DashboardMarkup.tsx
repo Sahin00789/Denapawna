@@ -1,7 +1,7 @@
 import DashboardShellPage from './pages/dashboard-shell.page';
 import DrawerPage from './pages/drawer.page';
 
-import TxEntryModal from './modals/tx-entry.modal';
+import InputOutputModal from './modals/input-output.modal';
 import ItemPickerModal from './modals/item-picker.modal';
 import TxDetailModal from './modals/tx-detail.modal';
 import BillModal from './modals/bill.modal';
@@ -26,7 +26,7 @@ export default function DashboardMarkup() {
     <>
       <DashboardShellPage />
       <DrawerPage />
-      <TxEntryModal />
+      <InputOutputModal />
       <ItemPickerModal />
       <TxDetailModal />
       <BillModal />

@@ -38,11 +38,11 @@ export default function LedgerPage() {
                     </div>
                     <div className="grid grid-cols-3 gap-1 sm:gap-2">
                       <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Purchase</p>
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Input</p>
                         <p id="month-kpi-in" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
                       </div>
                       <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Sell</p>
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Output</p>
                         <p id="month-kpi-out" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
                       </div>
                       <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
@@ -69,11 +69,11 @@ export default function LedgerPage() {
                     </p>
                     <div className="grid grid-cols-3 gap-1 sm:gap-2">
                       <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Purchase</p>
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-rose-600 dark:text-rose-400 leading-none">Input</p>
                         <p id="kpi-in" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
                       </div>
                       <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Sell</p>
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 leading-none">Output</p>
                         <p id="kpi-out" className="text-[11px] sm:text-base font-extrabold mt-0.5 leading-tight break-words">₹0</p>
                       </div>
                       <div className="px-1.5 py-1 sm:p-2.5 rounded-lg sm:rounded-xl bg-slate-50 dark:bg-slate-800/60">
@@ -101,11 +101,11 @@ export default function LedgerPage() {
                     <span>All</span>
                   </button>
                   <button id="tab-out-btn" type="button" data-onclick="setLedgerTab('out')" className="py-1.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer">
-                    <span>Sell</span>
+                    <span>Output</span>
                     <span id="out-tab-lock" className="hidden px-1 py-0.5 rounded-full text-[8px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">Locked</span>
                   </button>
                   <button id="tab-in-btn" type="button" data-onclick="setLedgerTab('in')" className="py-1.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer">
-                    <span>Purchase</span>
+                    <span>Input</span>
                   </button>
                 </div>
               </div>
@@ -120,6 +120,12 @@ export default function LedgerPage() {
                     <button id="ledger-search-clear" type="button" data-onclick="clearLedgerSearch()" aria-label="Clear search" className="hidden absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center text-base leading-none cursor-pointer">&times;</button>
                   </div>
                   <p id="ledger-search-meta" className="hidden px-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-400"></p>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                    <button id="ledger-kind-all" type="button" data-onclick="setLedgerKindFilter('all')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-slate-900 text-white dark:bg-white dark:text-slate-900 transition cursor-pointer">All Types</button>
+                    <button id="ledger-kind-product" type="button" data-onclick="setLedgerKindFilter('product')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer">Product</button>
+                    <button id="ledger-kind-service" type="button" data-onclick="setLedgerKindFilter('service')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer">Service</button>
+                    <button id="ledger-kind-cash" type="button" data-onclick="setLedgerKindFilter('cash')" className="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer">Cash / Direct</button>
+                  </div>
                 </div>
 
                 {/* LEDGER LIST */}

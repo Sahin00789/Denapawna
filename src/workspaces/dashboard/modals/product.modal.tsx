@@ -23,13 +23,15 @@ export default function ProductModal() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-500">Source</label>
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-                    <button id="prod-src-local" type="button" data-onclick="setProductSourceType('local')" className="py-1.5 rounded-lg text-xs font-bold transition bg-white dark:bg-slate-900 text-emerald-600 shadow-sm cursor-pointer">Local</button>
-                    <button id="prod-src-company" type="button" data-onclick="setProductSourceType('company')" className="py-1.5 rounded-lg text-xs font-bold transition text-slate-500 cursor-pointer">Company</button>
+                  <label className="block text-xs font-semibold text-slate-500">Type / Source</label>
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    <button id="prod-src-local" type="button" data-onclick="setProductSourceType('local')" className="py-1.5 rounded-lg text-[11px] font-bold transition bg-white dark:bg-slate-900 text-emerald-600 shadow-sm cursor-pointer">Local</button>
+                    <button id="prod-src-company" type="button" data-onclick="setProductSourceType('company')" className="py-1.5 rounded-lg text-[11px] font-bold transition text-slate-500 cursor-pointer">Company</button>
+                    <button id="prod-src-self-made" type="button" data-onclick="setProductSourceType('self_made')" className="py-1.5 rounded-lg text-[11px] font-bold transition text-slate-500 cursor-pointer">Self-Made</button>
+                    <button id="prod-src-service" type="button" data-onclick="setProductSourceType('service')" className="py-1.5 rounded-lg text-[11px] font-bold transition text-slate-500 cursor-pointer">Service</button>
                   </div>
                 </div>
-                <div className="space-y-1.5">
+                <div id="prod-packaging-wrap" className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-500">Packaging</label>
                   <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
                     <button id="prod-pkg-loose" type="button" data-onclick="setProductPackagingType('loose')" className="py-1.5 rounded-lg text-xs font-bold transition bg-white dark:bg-slate-900 text-emerald-600 shadow-sm cursor-pointer">Loose</button>
@@ -42,6 +44,29 @@ export default function ProductModal() {
                 <label htmlFor="prod-manufacturer" className="block text-xs font-semibold text-slate-500 mb-1">Manufacturing Company / Brand</label>
                 <input id="prod-manufacturer" type="text" list="manufacturer-datalist" placeholder="e.g. India Gate, Fortune, Tata" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 <datalist id="manufacturer-datalist"></datalist>
+              </div>
+
+              <div id="prod-ingredients-wrap" className="hidden p-3 rounded-2xl bg-violet-50/70 dark:bg-violet-950/20 border border-violet-200/80 dark:border-violet-900/50 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p id="prod-ing-heading" className="text-[10px] font-extrabold uppercase tracking-wider text-violet-700 dark:text-violet-300">Ingredients / Recipe (optional)</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">Qty used per 1 <span id="prod-ing-parent-unit">pcs</span></p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span id="prod-ing-cost-preview" className="text-[10px] font-extrabold text-violet-700 dark:text-violet-300 tabular-nums"></span>
+                    <button id="prod-ing-use-cost-btn" type="button" data-onclick="applyIngredientCostToPurchase()" className="hidden px-2 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[9px] font-bold transition cursor-pointer">Use cost</button>
+                  </div>
+                </div>
+                <div id="prod-ingredients-list" className="space-y-1.5"></div>
+                <div className="flex items-stretch gap-1.5">
+                  <select id="prod-ingredient-select" className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500"></select>
+                  <input id="prod-ingredient-qty" type="number" step="0.001" min="0.001" defaultValue="1" placeholder="Qty" className="w-16 px-2 py-1.5 text-xs font-bold text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                  <button type="button" data-onclick="addModalIngredient()" className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold shrink-0 transition cursor-pointer">+ Add</button>
+                </div>
+                <label className="flex items-center gap-2 pt-0.5 cursor-pointer select-none">
+                  <input id="prod-auto-deduct-ingredients" type="checkbox" defaultChecked className="w-3.5 h-3.5 rounded border-slate-300 text-violet-600 focus:ring-violet-500" />
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">Deduct ingredients from stock on sale (can toggle per sale)</span>
+                </label>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -59,9 +84,14 @@ export default function ProductModal() {
                     <option value="ml">ml</option>
                     <option value="box">box</option>
                     <option value="bag">bag</option>
+                    <option value="service">service</option>
+                    <option value="hr">hr</option>
+                    <option value="day">day</option>
+                    <option value="visit">visit</option>
+                    <option value="job">job</option>
                   </select>
                 </div>
-                <div className="col-span-2 sm:col-span-1">
+                <div id="prod-reorder-wrap" className="col-span-2 sm:col-span-1">
                   <label htmlFor="prod-reorder" className="block text-xs font-semibold text-slate-500 mb-1">Low Stock Alert (<span id="prod-reorder-unit">pcs</span>)</label>
                   <input id="prod-reorder" type="number" step="1" min="0" defaultValue="5" placeholder="5" className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
@@ -140,11 +170,11 @@ export default function ProductModal() {
                   <label htmlFor="prod-price" className="block text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-1">Selling ₹/<span id="prod-sell-unit">pcs</span></label>
                   <input id="prod-price" type="number" step="0.01" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
-                <div>
+                <div id="prod-qty-wrap">
                   <label htmlFor="prod-qty" className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">Opening Qty (<span id="prod-qty-unit">pcs</span>)</label>
                   <input id="prod-qty" type="number" step="0.001" min="0" placeholder="0" className="w-full px-2.5 py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>
-                <div>
+                <div id="prod-expiry-wrap">
                   <label htmlFor="prod-expiry" className="block text-[10px] font-bold text-slate-500 mb-1">Expiry (opt.)</label>
                   <input id="prod-expiry" type="date" className="w-full px-2 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                 </div>

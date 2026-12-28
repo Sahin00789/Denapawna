@@ -65,7 +65,7 @@ export default function DashboardShellPage() {
         {/* FLOATING ADD BUTTON (LEDGER ONLY) */}
         <button id="fab-add" type="button" data-onclick="openActiveLedgerModal()" aria-label="Add Entry" className="hidden fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 sm:bottom-6 sm:right-6 z-20 px-3.5 sm:px-4 h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-xl items-center gap-1.5 transition cursor-pointer">
           <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
-          <span id="fab-label">Purchase</span>
+          <span id="fab-label">Input</span>
         </button>
         </div>
       </div>

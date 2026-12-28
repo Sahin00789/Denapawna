@@ -4,11 +4,18 @@
  * Ready to link directly to `public.global_products` / `public.product_batches` in Phase 2.
  */
 
-export type SourceType = 'company' | 'local';
+export type SourceType = 'company' | 'local' | 'self_made' | 'service';
 export type PackagingType = 'loose' | 'packaged';
 export type BatchStatus = 'active' | 'depleted' | 'expired' | 'closed';
 
-export const BASE_UNITS = ['pcs', 'kg', 'g', 'ltr', 'ml', 'box', 'bag'] as const;
+export interface ProductIngredient {
+  productId: string;
+  productName: string;
+  unit: string;
+  qtyPerUnit: number;
+}
+
+export const BASE_UNITS = ['pcs', 'kg', 'g', 'ltr', 'ml', 'box', 'bag', 'service', 'hr', 'day', 'visit', 'job'] as const;
 export const PACK_UNITS = ['pouch', 'packet', 'bottle', 'jar', 'box', 'bag', 'carton'] as const;
 
 export interface ProductBatch {
@@ -78,6 +85,8 @@ export interface ProductRecord {
   batches: ProductBatch[];
   rateHistory: RateHistoryEntry[];
   stockHistory: StockMovement[];
+  ingredients?: ProductIngredient[];
+  autoDeductIngredients?: boolean;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -117,9 +126,23 @@ export function buildCanonicalKey(input: {
   packSize?: number;
   packUnit?: string | null;
 }): string {
-  const sourceType: SourceType = input.sourceType === 'company' ? 'company' : 'local';
-  const packagingType: PackagingType = input.packagingType === 'packaged' ? 'packaged' : 'loose';
-  const manufacturer = sourceType === 'company' ? slugifyPart(input.manufacturer || '') : 'local';
+  const sourceType: SourceType =
+    input.sourceType === 'company'
+      ? 'company'
+      : input.sourceType === 'self_made'
+        ? 'self_made'
+        : input.sourceType === 'service'
+          ? 'service'
+          : 'local';
+  const packagingType: PackagingType = sourceType === 'service' ? 'loose' : (input.packagingType === 'packaged' ? 'packaged' : 'loose');
+  const manufacturer =
+    sourceType === 'company'
+      ? slugifyPart(input.manufacturer || '')
+      : sourceType === 'self_made'
+        ? 'self-made'
+        : sourceType === 'service'
+          ? 'service'
+          : 'local';
   const baseUnit = slugifyPart(input.baseUnit || 'pcs') || 'pcs';
   const packSize = packagingType === 'packaged' ? String(Math.max(0.001, Number(input.packSize) || 1)) : '1';
   const packUnit = packagingType === 'packaged' ? (slugifyPart(input.packUnit || 'packet') || 'packet') : 'loose';
@@ -232,7 +255,14 @@ export function normalizeProduct(raw: any, existingProducts: Array<{ sku?: strin
   const now = new Date().toISOString();
   const baseUnit = String(raw?.baseUnit || raw?.unit || 'pcs').trim() || 'pcs';
   const packagingType: PackagingType = raw?.packagingType === 'packaged' ? 'packaged' : 'loose';
-  const sourceType: SourceType = raw?.sourceType === 'company' ? 'company' : 'local';
+  const sourceType: SourceType =
+    raw?.sourceType === 'company'
+      ? 'company'
+      : raw?.sourceType === 'self_made'
+        ? 'self_made'
+        : raw?.sourceType === 'service'
+          ? 'service'
+          : 'local';
   const manufacturer = sourceType === 'company' ? String(raw?.manufacturer || raw?.brand || '').trim() : '';
   const packSize = packagingType === 'packaged' ? Math.max(0.001, Number(raw?.packSize) || 1) : 1;
   const packUnit = packagingType === 'packaged' ? (String(raw?.packUnit || 'packet').trim() || 'packet') : null;
@@ -318,6 +348,17 @@ export function normalizeProduct(raw: any, existingProducts: Array<{ sku?: strin
     batches,
     rateHistory: Array.isArray(raw?.rateHistory) ? raw.rateHistory : (sellingRate > 0 ? [{ price: sellingRate, date: todayISO() }] : []),
     stockHistory: Array.isArray(raw?.stockHistory) ? raw.stockHistory : [],
+    ingredients: Array.isArray(raw?.ingredients)
+      ? raw.ingredients
+          .filter((ing: any) => ing && ing.productId && String(ing.productId) !== id && Number(ing.qtyPerUnit) > 0)
+          .map((ing: any) => ({
+            productId: String(ing.productId),
+            productName: String(ing.productName || 'Item'),
+            unit: String(ing.unit || 'pcs'),
+            qtyPerUnit: round3(Number(ing.qtyPerUnit) || 0),
+          }))
+      : [],
+    autoDeductIngredients: raw?.autoDeductIngredients !== false,
     isActive: raw?.isActive !== false,
     createdAt: String(raw?.createdAt || now),
     updatedAt: String(raw?.updatedAt || now),
@@ -474,7 +515,7 @@ export function sortBatchesForSale(batches: ProductBatch[]): ProductBatch[] {
 export function applyBatchSale(
   p: ProductRecord,
   qty: number,
-  opts: { date: string; party?: string; txId?: string; sellingRate?: number; batchId?: string; skipLog?: boolean },
+  opts: { date: string; party?: string; txId?: string; sellingRate?: number; batchId?: string; skipLog?: boolean; note?: string },
 ): { allocations: BatchAllocation[]; cogs: number; profit: number; shortfall: number } {
   const wanted = Math.max(0, round3(Number(qty) || 0));
   let left = wanted;
@@ -512,7 +553,7 @@ export function applyBatchSale(
         batchCode: b.batchCode,
         txId: opts.txId,
         date: opts.date,
-        note: `Sell${opts.party ? ` • ${opts.party}` : ''} • ${b.batchCode}`,
+        note: opts.note ? `${opts.note} • ${b.batchCode}` : `Sell${opts.party ? ` • ${opts.party}` : ''} • ${b.batchCode}`,
       });
     }
   }
@@ -526,7 +567,7 @@ export function applyBatchSale(
       unitRate: saleRate,
       txId: opts.txId,
       date: opts.date,
-      note: `Sell${opts.party ? ` • ${opts.party}` : ''} (unbatched shortfall)`,
+      note: opts.note ? `${opts.note} (unbatched shortfall)` : `Sell${opts.party ? ` • ${opts.party}` : ''} (unbatched shortfall)`,
     });
   }
 

@@ -1,7 +1,7 @@
-export default function TxEntryModal() {
+export default function InputOutputModal() {
   return (
     <>
-      {/* ================= MODAL: ADD PURCHASE / SELL (3-STEP PREMIUM) ================= */}
+      {/* ================= MODAL: INPUT / OUTPUT (PRODUCT • SERVICE • CASH) ================= */}
         <div id="tx-modal" data-tx-mode="in" className="pm-backdrop fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-4">
           <div className="pm-shell rounded-[26px] w-full max-w-md sm:max-w-lg lg:max-w-2xl max-h-[92vh] flex flex-col overflow-hidden fade-in">
             <div id="tx-modal-header" className="pm-header px-5 pt-4 pb-3.5 text-white shrink-0">
@@ -11,22 +11,31 @@ export default function TxEntryModal() {
                     <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                   </div>
                   <div className="min-w-0">
-                    <p id="tx-modal-eyebrow" className="text-[9px] font-extrabold uppercase tracking-[0.16em] text-white/75">Purchase Entry</p>
-                    <h3 id="tx-modal-title" className="text-lg font-extrabold leading-tight mt-0.5">Add Purchase</h3>
-                    <p id="tx-modal-subtitle" className="text-[11px] font-medium text-white/80 mt-0.5">Step 1 of 3 • Select supplier</p>
+                    <p id="tx-modal-eyebrow" className="text-[9px] font-extrabold uppercase tracking-[0.16em] text-white/75">Input Entry</p>
+                    <h3 id="tx-modal-title" className="text-lg font-extrabold leading-tight mt-0.5">Add Input</h3>
+                    <p id="tx-modal-subtitle" className="text-[11px] font-medium text-white/80 mt-0.5">Step 1 of 3 • Select counterparty</p>
                   </div>
                 </div>
                 <button type="button" data-onclick="closeModal('tx-modal')" aria-label="Close" className="pm-glass-btn w-9 h-9 rounded-xl flex items-center justify-center text-xl leading-none shrink-0">&times;</button>
               </div>
-              <div className="mt-3.5 grid grid-cols-3 gap-1.5">
+
+              {/* Unified Entry Kind Switcher: Product | Service | Cash / Direct */}
+              <input id="tx-entry-kind" type="hidden" defaultValue="product" />
+              <div className="mt-3 grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/15 border border-white/20">
+                <button id="tx-kind-product" type="button" data-onclick="setTxEntryKind('product')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition bg-white text-slate-900 shadow-sm cursor-pointer">Product</button>
+                <button id="tx-kind-service" type="button" data-onclick="setTxEntryKind('service')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition text-white/85 hover:text-white cursor-pointer">Service</button>
+                <button id="tx-kind-cash" type="button" data-onclick="setTxEntryKind('cash')" className="py-1.5 rounded-lg text-[11px] font-extrabold transition text-white/85 hover:text-white cursor-pointer">Cash / Direct</button>
+              </div>
+
+              <div id="tx-step-pills-row" className="mt-2.5 grid grid-cols-3 gap-1.5">
                 <button id="tx-step-pill-1" type="button" data-onclick="goTxStep(1)" className="pm-step-tab" data-active="true" data-done="false">
                   <span className="pm-step-num">1</span><span>User</span>
                 </button>
                 <button id="tx-step-pill-2" type="button" data-onclick="goTxStep(2)" className="pm-step-tab" data-active="false" data-done="false">
-                  <span className="pm-step-num">2</span><span>Items</span>
+                  <span className="pm-step-num">2</span><span id="tx-step-pill-2-label">Items</span>
                 </button>
                 <button id="tx-step-pill-3" type="button" data-onclick="goTxStep(3)" className="pm-step-tab" data-active="false" data-done="false">
-                  <span className="pm-step-num">3</span><span>Payment</span>
+                  <span className="pm-step-num" id="tx-step-pill-3-num">3</span><span>Payment</span>
                 </button>
               </div>
               <div className="pm-step-track mt-2.5">
@@ -55,7 +64,7 @@ export default function TxEntryModal() {
                       </div>
                       <div className="min-w-0">
                         <p className="pm-kicker">Step 01 • Counterparty</p>
-                        <label id="tx-party-label" htmlFor="tx-party-email" className="text-base font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Supplier / Purchased From</label>
+                        <label id="tx-party-label" htmlFor="tx-party-email" className="text-base font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Party / Input From</label>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Who is this entry for? We&apos;ll link it to their account.</p>
                       </div>
                     </div>
@@ -108,7 +117,7 @@ export default function TxEntryModal() {
                   </div>
                 </section>
 
-                {/* STEP 2: ITEMS */}
+                {/* STEP 2: ITEMS (PRODUCTS OR SERVICES) */}
                 <section id="tx-step-2" className="pm-step-panel hidden space-y-4">
                   <div className="pm-card p-4 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -116,21 +125,21 @@ export default function TxEntryModal() {
                         <svg className="w-5 h-5 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7l-8 4-8-4m16 0-8-4-8 4m16 0v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
                       </div>
                       <div className="min-w-0">
-                        <p className="pm-kicker">Step 02 • Stock</p>
-                        <p className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Select Items</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Add items now, or skip for a payment-only entry.</p>
+                        <p id="tx-step-2-kicker" className="pm-kicker">Step 02 • Products</p>
+                        <p id="tx-step-2-title" className="text-sm font-extrabold text-slate-800 dark:text-slate-100">Select Products</p>
+                        <p id="tx-step-2-sub" className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Add items now, or switch to Cash / Direct.</p>
                       </div>
                     </div>
                     <button type="button" data-onclick="openItemPickerModal()" className="pm-primary inline-flex items-center gap-1.5 !py-2.5 !px-3.5 !rounded-xl !shadow-none text-[11px] font-extrabold shrink-0">
                       <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
-                      <span>Add Item</span>
+                      <span id="tx-add-item-btn-label">Add Product</span>
                     </button>
                   </div>
                   <div id="tx-items-list" className="space-y-2.5"></div>
                   <div id="tx-items-total" className="pm-soft-card flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
                     <div>
-                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200">Items Subtotal</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Calculated from item rates × quantity</p>
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-200">Subtotal</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Calculated from rates × quantity</p>
                     </div>
                     <span id="tx-items-total-value" className="text-xl font-extrabold tabular-nums pm-accent-text">₹0</span>
                   </div>
@@ -138,13 +147,19 @@ export default function TxEntryModal() {
 
                 {/* STEP 3: PAYMENT & DETAILS */}
                 <section id="tx-step-3" className="pm-step-panel hidden space-y-4">
+                  {/* Quick Purpose Chips for Cash / Direct entries */}
+                  <div id="tx-cash-purpose-wrap" className="hidden pm-card p-3.5 space-y-2">
+                    <p className="pm-kicker">Quick Purpose (optional)</p>
+                    <div id="tx-cash-purpose-chips" className="flex flex-wrap gap-1.5"></div>
+                  </div>
+
                   <div className="pm-soft-card p-4 sm:p-5 rounded-2xl border border-slate-100 dark:border-slate-800">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <label htmlFor="tx-amount" className="pm-label !mb-1">Net Amount <span className="text-[9px] font-extrabold uppercase tracking-wider pm-accent-text">• Auto</span></label>
                         <p className="text-[10px] text-slate-400">Total after discount</p>
                       </div>
-                      <span id="tx-payment-only-badge" className="hidden px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">Payment Only</span>
+                      <span id="tx-payment-only-badge" className="hidden px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-[9px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">Cash / Direct</span>
                     </div>
                     <div className="mt-3 flex items-end gap-2">
                       <span className="text-2xl font-extrabold text-slate-400 leading-none pb-1">₹</span>
@@ -160,7 +175,7 @@ export default function TxEntryModal() {
                           <svg className="w-4 h-4 pm-accent-text" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2.5" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></svg>
                         </div>
                         <div className="min-w-0">
-                          <p className="pm-kicker">Step 03 • Settlement</p>
+                          <p id="tx-step-3-kicker" className="pm-kicker">Step 03 • Settlement</p>
                           <div className="flex items-center gap-1.5">
                             <label className="text-sm font-extrabold text-slate-800 dark:text-slate-100 leading-tight">Payments</label>
                             <span id="tx-dated-payments-count" className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold pm-soft-card pm-accent-text leading-none">1</span>

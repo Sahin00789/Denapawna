@@ -36,7 +36,7 @@ interface PublicListing {
   sku: string;
   barcode: string;
   category: string;
-  sourceType: 'company' | 'local';
+  sourceType: 'company' | 'local' | 'self_made' | 'service';
   manufacturer: string;
   packagingType: 'loose' | 'packaged';
   packSummary: string;
@@ -126,7 +126,14 @@ function mapStateToListings(rawState: any): PublicListing[] {
 
 function mapRemoteRowToListing(row: any): PublicListing {
   const packagingType: 'loose' | 'packaged' = row?.packaging_type === 'packaged' ? 'packaged' : 'loose';
-  const sourceType: 'company' | 'local' = row?.source_type === 'company' ? 'company' : 'local';
+  const sourceType: 'company' | 'local' | 'self_made' | 'service' =
+    row?.source_type === 'company'
+      ? 'company'
+      : row?.source_type === 'self_made'
+        ? 'self_made'
+        : row?.source_type === 'service'
+          ? 'service'
+          : 'local';
   const baseUnit = String(row?.base_unit || row?.unit || 'pcs');
   const packSize = Number(row?.pack_size) || 1;
   const packUnit = row?.pack_unit ? String(row.pack_unit) : null;
@@ -711,7 +718,7 @@ export default function ProductsPortalPage() {
                       </h2>
                       <p className="text-[11px] text-slate-500 mt-0.5 break-words">
                         {l.packSummary}
-                        {l.sourceType === 'company' && l.manufacturer ? ` • ${l.manufacturer}` : ''}
+                        {l.sourceType === 'company' && l.manufacturer ? ` • ${l.manufacturer}` : l.sourceType === 'self_made' ? ' • Self-Made' : l.sourceType === 'service' ? ' • Service' : ''}
                       </p>
                     </div>
                     {!hasImages && (
