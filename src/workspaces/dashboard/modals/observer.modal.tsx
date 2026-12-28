@@ -30,6 +30,7 @@ export default function ObserverModal() {
                   placeholder="username"
                   className="flex-1 min-w-0 px-3 py-2 text-sm bg-transparent focus:outline-none"
                 />
+                <span className="px-3 py-2 text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-700/70 border-l border-slate-200 dark:border-slate-700 flex items-center select-none shrink-0">@gmail.com</span>
                 <button
                   type="button"
                   data-onclick="openUserQrScanner('observer')"
@@ -40,7 +41,6 @@ export default function ObserverModal() {
                   <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><rect x="7" y="7" width="4" height="4" rx="0.5" /><rect x="13" y="7" width="4" height="4" rx="0.5" /><rect x="7" y="13" width="4" height="4" rx="0.5" /><path d="M13 13h1v1h-1zM16 13v4M13 17h1" /></svg>
                   <span className="hidden sm:inline">Scan</span>
                 </button>
-                <span className="px-3 py-2 text-xs font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-700/70 border-l border-slate-200 dark:border-slate-700 flex items-center select-none shrink-0">@gmail.com</span>
               </div>
               <div id="obs-user-suggestions" className="hidden"></div>
               <div id="obs-user-status" className="hidden"></div>
